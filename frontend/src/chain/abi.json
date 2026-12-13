@@ -1,0 +1,1287 @@
+[
+ {
+  "inputs": [
+   {
+    "internalType": "uint64",
+    "name": "turnSeconds",
+    "type": "uint64"
+   },
+   {
+    "internalType": "uint8",
+    "name": "specials",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "constructor"
+ },
+ {
+  "inputs": [],
+  "name": "InvalidKMSSignatures",
+  "type": "error"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "bytes32",
+    "name": "handle",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "address",
+    "name": "sender",
+    "type": "address"
+   }
+  ],
+  "name": "SenderNotAllowedToUseHandle",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "ZamaProtocolUnsupported",
+  "type": "error"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "player",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "unit",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "toX",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "toY",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "target",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "damage",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "bool",
+    "name": "killed",
+    "type": "bool"
+   }
+  ],
+  "name": "Acted",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "Cancelled",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "address",
+    "name": "winner",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "reason",
+    "type": "uint8"
+   }
+  ],
+  "name": "Finished",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "bool",
+    "name": "joinerStarts",
+    "type": "bool"
+   }
+  ],
+  "name": "FirstMover",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "creator",
+    "type": "address"
+   }
+  ],
+  "name": "GameCreated",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "joiner",
+    "type": "address"
+   }
+  ],
+  "name": "GameJoined",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "victimPlayer",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "victimUnit",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "bool",
+    "name": "wasKing",
+    "type": "bool"
+   }
+  ],
+  "name": "KillResolved",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "player",
+    "type": "uint8"
+   }
+  ],
+  "name": "Passed",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": false,
+    "internalType": "bytes32[]",
+    "name": "handlesList",
+    "type": "bytes32[]"
+   },
+   {
+    "indexed": false,
+    "internalType": "bytes",
+    "name": "abiEncodedCleartexts",
+    "type": "bytes"
+   }
+  ],
+  "name": "PublicDecryptionVerified",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "level",
+    "type": "uint8"
+   }
+  ],
+  "name": "RingClosed",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "player",
+    "type": "uint8"
+   }
+  ],
+  "name": "TimedOut",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "owner",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "trap",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "victimUnit",
+    "type": "uint8"
+   }
+  ],
+  "name": "TrapChecked",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "owner",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "trap",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "victimUnit",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "bool",
+    "name": "hit",
+    "type": "bool"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "x",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "y",
+    "type": "uint8"
+   }
+  ],
+  "name": "TrapResult",
+  "type": "event"
+ },
+ {
+  "inputs": [],
+  "name": "ARCHER",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "BISHOP",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "BOARD_MAX",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "KILL_LIMIT",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "KIND_KING",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "KIND_TRAP",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "KNIGHT",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "MAX_RING",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "MAX_SLIDE",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "MINE",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "NO_TARGET",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "PAWN",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "RING_START",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "RING_STEP",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "ROOK",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SHIELD",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SNARE",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SPECIALS",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SPECIAL_KINDS",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "TRAPS",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "TURN_LIMIT",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "TURN_SECONDS",
+  "outputs": [
+   {
+    "internalType": "uint64",
+    "name": "",
+    "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "UNITS",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "VENOM",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "unit",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "toX",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "toY",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "target",
+    "type": "uint8"
+   }
+  ],
+  "name": "act",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "cancelGame",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "claimTimeout",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "concede",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "confidentialProtocolId",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint8[]",
+    "name": "picks",
+    "type": "uint8[]"
+   },
+   {
+    "internalType": "externalEuint8[3]",
+    "name": "trapTileIn",
+    "type": "bytes32[3]"
+   },
+   {
+    "internalType": "bytes",
+    "name": "inputProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "createGame",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "endByLimit",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getFirstMoverHandle",
+  "outputs": [
+   {
+    "internalType": "ebool",
+    "name": "",
+    "type": "bytes32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getInfo",
+  "outputs": [
+   {
+    "internalType": "address",
+    "name": "player0",
+    "type": "address"
+   },
+   {
+    "internalType": "address",
+    "name": "player1",
+    "type": "address"
+   },
+   {
+    "internalType": "enum GhessArena.Phase",
+    "name": "phase",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "turn",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "turns0",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "turns1",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint64",
+    "name": "deadline",
+    "type": "uint64"
+   },
+   {
+    "internalType": "uint8",
+    "name": "ringLevel",
+    "type": "uint8"
+   },
+   {
+    "internalType": "bool",
+    "name": "sprungThisTurn",
+    "type": "bool"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getKills",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "kills0",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "kills1",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getKinds",
+  "outputs": [
+   {
+    "internalType": "uint8[16]",
+    "name": "kinds",
+    "type": "uint8[16]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "player",
+    "type": "uint8"
+   }
+  ],
+  "name": "getKingHandle",
+  "outputs": [
+   {
+    "internalType": "euint8",
+    "name": "",
+    "type": "bytes32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getPending",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "kind",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "victimPlayer",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "victimUnit",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "actor",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "trap",
+    "type": "uint8"
+   },
+   {
+    "internalType": "ebool",
+    "name": "bit",
+    "type": "bytes32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getResult",
+  "outputs": [
+   {
+    "internalType": "bool",
+    "name": "finished",
+    "type": "bool"
+   },
+   {
+    "internalType": "address",
+    "name": "winner",
+    "type": "address"
+   },
+   {
+    "internalType": "bool",
+    "name": "draw",
+    "type": "bool"
+   },
+   {
+    "internalType": "uint8",
+    "name": "reason",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getStatus",
+  "outputs": [
+   {
+    "internalType": "uint8[16]",
+    "name": "rootedUntil",
+    "type": "uint8[16]"
+   },
+   {
+    "internalType": "bool[16]",
+    "name": "weak",
+    "type": "bool[16]"
+   },
+   {
+    "internalType": "bool[6]",
+    "name": "trapUsed",
+    "type": "bool[6]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "player",
+    "type": "uint8"
+   }
+  ],
+  "name": "getTrapHandles",
+  "outputs": [
+   {
+    "internalType": "euint8[3]",
+    "name": "tiles",
+    "type": "bytes32[3]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "getUnits",
+  "outputs": [
+   {
+    "internalType": "uint8[16]",
+    "name": "xs",
+    "type": "uint8[16]"
+   },
+   {
+    "internalType": "uint8[16]",
+    "name": "ys",
+    "type": "uint8[16]"
+   },
+   {
+    "internalType": "uint8[16]",
+    "name": "hps",
+    "type": "uint8[16]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint8",
+    "name": "unit",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "ax",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "ay",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "ex",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "ey",
+    "type": "uint8"
+   }
+  ],
+  "name": "inReach",
+  "outputs": [
+   {
+    "internalType": "bool",
+    "name": "",
+    "type": "bool"
+   }
+  ],
+  "stateMutability": "pure",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8[]",
+    "name": "picks",
+    "type": "uint8[]"
+   },
+   {
+    "internalType": "externalEuint8[3]",
+    "name": "trapTileIn",
+    "type": "bytes32[3]"
+   },
+   {
+    "internalType": "bytes",
+    "name": "inputProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "join",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "nextGameId",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   }
+  ],
+  "name": "pass",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "bytes",
+    "name": "abiEncodedClearValues",
+    "type": "bytes"
+   },
+   {
+    "internalType": "bytes",
+    "name": "decryptionProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "resolve",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "bytes",
+    "name": "abiEncodedClearValues",
+    "type": "bytes"
+   },
+   {
+    "internalType": "bytes",
+    "name": "decryptionProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "revealFirst",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "gameId",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "trap",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "victimUnit",
+    "type": "uint8"
+   }
+  ],
+  "name": "springTrap",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ }
+]

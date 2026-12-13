@@ -1,110 +1,123 @@
-# FHEVM Hardhat Template
+# Ghess
 
-A Hardhat-based template for developing Fully Homomorphic Encryption (FHE) enabled Solidity smart contracts using the
-FHEVM protocol by Zama.
+A two-player tactics game where the whole board is public and the two things that matter are not: **which unit is your King**, and **where your traps are**. Both stay encrypted onchain with Zama FHEVM.
 
-## Quick Start
+- **Play:** LIVE_APP_URL
+- **Video (3 min):** VIDEO_URL
+- **Contract (Sepolia):** [`0xc01cD8E2bA988d0de943023b2d39a129b71303fe`](https://sepolia.etherscan.io/address/0xc01cD8E2bA988d0de943023b2d39a129b71303fe)
 
-For detailed instructions see:
-[FHEVM Hardhat Quick Start Tutorial](https://docs.zama.ai/protocol/solidity-guides/getting-started/quick-start-tutorial)
+## Why it needs FHE
 
-### Prerequisites
+In chess, everyone knows which piece is the King. In Ghess, the King is one of your 8 units, drawn at random onchain, and only you can read which. Your opponent has to kill units and find out. You can use your King as a fighter and look ordinary, or hide him and make that obvious.
 
-- **Node.js**: Version 20 or higher
-- **npm or yarn/pnpm**: Package manager
+On a public chain this is impossible without encryption: anyone could read the King from contract storage. A commit-reveal scheme would need the players to choose the King themselves and stay online to reveal it. With FHE the contract draws the secret, holds it, and answers one yes/no question about it when a unit dies.
 
-### Installation
+## How to play
 
-1. **Install dependencies**
+1. Each player has 8 units on an 8x8 board: 2 specials you pick, and 6 Pawns.
+2. Each player secretly places 3 traps in the middle four rows.
+3. A hidden coin decides who moves first.
+4. On your turn, move one unit, attack with it, or both. You may also check one trap.
+5. **Win by killing the enemy King.**
 
-   ```bash
-   npm install
-   ```
+| Unit | HP | Attack | Moves | Strikes |
+|---|---|---|---|---|
+| Knight | 4 | 3 | L-shaped jump | any of 8 neighbours |
+| Rook | 5 | 2 | up to 3, straight | straight neighbours |
+| Bishop | 4 | 2 | up to 3, diagonal | diagonal neighbours |
+| Archer | 3 | 2 | 1 step, any direction | 2 or 3 tiles away, in a line |
+| Shield | 7 | 1 | 1 step, straight | any of 8 neighbours |
+| Pawn | 2 | 1 | 1 step, straight | any of 8 neighbours |
 
-2. **Set up environment variables**
+| Trap | Effect when sprung |
+|---|---|
+| Mine | 3 damage |
+| Snare | 1 damage, and the unit cannot move on its owner's next turn |
+| Venom | 1 damage, and the unit attacks 1 weaker (never below 1) |
 
-   ```bash
-   npx hardhat vars set MNEMONIC
+A trap does nothing until its owner checks it on their own turn. Checking an enemy unit that is *not* on the trap is allowed: that is the bluff, and it looks the same until the answer comes back.
 
-   # Set your Infura API key for network access
-   npx hardhat vars set INFURA_API_KEY
+**Kill limit.** Your attacks can kill only 4 units. After that they still hurt, but stop at 1 HP. Trap kills do not count. A player out of kills can still win if the opponent fails to catch their King.
 
-   # Optional: Set Etherscan API key for contract verification
-   npx hardhat vars set ETHERSCAN_API_KEY
-   ```
+**The storm.** After 20 total turns, units on the outer edge lose 1 HP. After 34, the second ring does too. The storm never kills.
 
-3. **Compile and test**
+**If no King falls:** when both players are out of kills, or both have used 24 turns, the higher total HP wins. Equal HP is a draw. A player who lets the 90-second clock run out can be skipped.
 
-   ```bash
-   npm run compile
-   npm run test
-   ```
+There is also a practice mode against a bot that runs entirely in the browser.
 
-4. **Deploy to local network**
+## Confidentiality design
 
-   ```bash
-   # Start a local FHEVM-ready node
-   npx hardhat node
-   # Deploy to local network
-   npx hardhat deploy --network localhost
-   ```
+| Data | Visibility | How |
+|---|---|---|
+| Positions, HP, picks, moves | Public | plain storage |
+| Which unit is the King | Owner only | `FHE.randEuint8(8)`, `FHE.allow(owner)` |
+| Trap tiles | Owner only | encrypted input, `FHE.allow(owner)` |
+| First mover | Hidden until both have joined, then public | `FHE.randEbool()`, public decryption |
+| "Was that unit the King?" | Public, one bit, after a kill | `FHE.eq`, public decryption |
+| "Was that unit on my trap?" | Public, one bit, when checked | `FHE.eq`, public decryption |
 
-5. **Deploy to Sepolia Testnet**
+Points worth checking in [`contracts/GhessArena.sol`](contracts/GhessArena.sol):
 
-   ```bash
-   # Deploy to Sepolia
-   npx hardhat deploy --network sepolia
-   # Verify contract on Etherscan
-   npx hardhat verify --network sepolia <CONTRACT_ADDRESS>
-   ```
+- **The King is never decrypted publicly.** Only the result of an equality test on a dead unit is.
+- **Neither player can lie.** Every public answer is submitted with a KMS signature that the contract verifies (`FHE.checkSignatures`) before acting on it. Anyone may submit it, so a losing player cannot hold the game hostage by withholding it.
+- **Randomness is generated onchain** by the FHEVM. No player, server or deployer chooses or can read it in advance. The draw over 8 is uniform.
+- **Bad encrypted input cannot break a game.** A contract cannot reject a value it cannot see, so trap tiles are folded into the legal zone: `16 + (value mod 32)`.
+- **FHE work is kept small.** Movement and combat are plain logic. Encrypted work is the draws and input handling at the start, then one comparison per kill and one per trap check.
 
-6. **Test on Sepolia Testnet**
+## Playing it
 
-   ```bash
-   # Once deployed, you can run a simple test on Sepolia.
-   npx hardhat test --network sepolia
-   ```
+- **Sign in once.** A MetaMask wallet signs one message (not a transaction). Your in-game accounts are derived from that signature, so the same wallet gets the same accounts in any browser. After that, moves are signed in the browser with no pop-ups, and you stay signed in for 48 hours.
+- **Fund** the in-game account with a little Sepolia ETH from your wallet.
+- **Create** a game and share the invite link or game number. An unjoined game can be cancelled.
+- **Live link.** Moves also travel browser-to-browser over WebRTC, so your opponent sees them before the block lands. These messages are signed hints only: the chain decides.
 
-## 📁 Project Structure
+## Run it
+
+Contracts, from the project root:
+
+```bash
+npm install
+npm test
+npx hardhat deploy --network sepolia --tags Arena
+npx hardhat task:arena-smoke --network sepolia
+```
+
+App:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The contract address is set in `frontend/src/chain/config.ts`.
+
+## Layout
 
 ```
-fhevm-hardhat-template/
-├── contracts/           # Smart contract source files
-│   └── FHECounter.sol   # Example FHE counter contract
-├── deploy/              # Deployment scripts
-├── tasks/               # Hardhat custom tasks
-├── test/                # Test files
-├── hardhat.config.ts    # Hardhat configuration
-└── package.json         # Dependencies and scripts
+contracts/GhessArena.sol     the game
+test/GhessArena.ts           rules, traps, King check, storm, draft
+test/ArenaV23.ts             kill limit, pawn reach, cancel, app and contract agreement
+deploy/deploy_arena.ts       deployment
+frontend/src/rules.ts        TypeScript copy of the public rules
+frontend/src/chain/          contract client, FHE decryption, live link
 ```
 
-## 📜 Available Scripts
+`Ghess.sol` and `GhessMatch.sol` are earlier prototypes, kept for history. The submission is `GhessArena`.
 
-| Script             | Description              |
-| ------------------ | ------------------------ |
-| `npm run compile`  | Compile all contracts    |
-| `npm run test`     | Run all tests            |
-| `npm run coverage` | Generate coverage report |
-| `npm run lint`     | Run linting checks       |
-| `npm run clean`    | Clean build artifacts    |
+## Limits, honestly
 
-## 📚 Documentation
+- Every move is a Sepolia transaction. The live link hides most of the wait, not all of it.
+- A trap check announces which trap and which unit before the answer arrives. Only the answer is secret.
+- Each dead unit that was not the King narrows down where the King is. That is the game, but it is also a leak by design.
+- In-game keys live in browser storage. This is built for testnet funds only.
+- Nothing stops one person from playing both sides.
+- The app depends on a public Sepolia RPC and the Zama relayer being up.
 
-- [FHEVM Documentation](https://docs.zama.ai/fhevm)
-- [FHEVM Hardhat Setup Guide](https://docs.zama.ai/protocol/solidity-guides/getting-started/setup)
-- [FHEVM Testing Guide](https://docs.zama.ai/protocol/solidity-guides/development-guide/hardhat/write_test)
-- [FHEVM Hardhat Plugin](https://docs.zama.ai/protocol/solidity-guides/development-guide/hardhat)
+## Next
 
-## 📄 License
+Ranked play and a leaderboard from onchain events, and cosmetic board and piece sets.
 
-This project is licensed under the BSD-3-Clause-Clear License. See the [LICENSE](LICENSE) file for details.
+## Credits
 
-## 🆘 Support
-
-- **GitHub Issues**: [Report bugs or request features](https://github.com/zama-ai/fhevm/issues)
-- **Documentation**: [FHEVM Docs](https://docs.zama.ai)
-- **Community**: [Zama Discord](https://discord.gg/zama)
-
----
-
-**Built with ❤️ by the Zama team**
+Trap icons by [Icons8](https://icons8.com). Piece art: Toan Hoang (MIT) and RhosGFX (CC0).
