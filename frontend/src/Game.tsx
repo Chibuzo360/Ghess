@@ -17,6 +17,7 @@ import {
   TURN_LIMIT,
   KILL_LIMIT,
   damageOf,
+  hpNow,
   TYPE_NAMES,
   UNITS,
   nameOf,
@@ -899,8 +900,8 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
           {rooted && <span className="status root" title="Snared: cannot move this turn"><TrapIcon kind={1} /></span>}
           {u.weak && <span className="status weak" title="Venom: hits 1 weaker"><TrapIcon kind={2} /></span>}
           {!mine && sel !== null && plans.has(occ.unit) && (
-            <span className={"badge " + (damageOf(game, 0, sel, occ.unit) >= u.hp ? "kill" : "dmg")}>
-              {damageOf(game, 0, sel, occ.unit) >= u.hp ? "Kill" : `-${damageOf(game, 0, sel, occ.unit)}`}
+            <span className={"badge " + (damageOf(game, 0, sel, occ.unit) >= hpNow(game, 1, occ.unit) ? "kill" : "dmg")}>
+              {damageOf(game, 0, sel, occ.unit) >= hpNow(game, 1, occ.unit) ? "Kill" : `-${damageOf(game, 0, sel, occ.unit)}`}
             </span>
           )}
         </div>,

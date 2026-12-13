@@ -7,21 +7,23 @@ import { verifyMessage } from "ethers";
 
 export type LiveMsg =
   | { t: "act"; n: number; unit: number; x: number; y: number; target: number | null }
-  | { t: "pass"; n: number };
+  | { t: "pass"; n: number }
+  | { t: "check"; n: number } // "I am checking a trap": show it on his screen at once
+  | { t: "undo"; n: number }; // "that one failed": drop it
 export type LiveStatus = "connecting" | "live" | "off";
 
 /** The exact text that is signed. Built field by field so key order can never differ between the two sides. */
 export const livePayload = (gameId: string, m: LiveMsg): string =>
   m.t === "act"
     ? ["ghess", gameId, "act", m.n, m.unit, m.x, m.y, m.target ?? "-"].join("|")
-    : ["ghess", gameId, "pass", m.n].join("|");
+    : ["ghess", gameId, m.t, m.n].join("|");
 
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 
 /** Returns the message if it is well formed, otherwise null. */
 export function parseLiveMsg(raw: any): LiveMsg | null {
   if (!raw || typeof raw !== "object") return null;
-  if (raw.t === "pass" && isInt(raw.n, 0, 999)) return { t: "pass", n: raw.n };
+  if ((raw.t === "pass" || raw.t === "check" || raw.t === "undo") && isInt(raw.n, 0, 999)) return { t: raw.t, n: raw.n };
   if (raw.t === "act" && isInt(raw.n, 0, 999) && isInt(raw.unit, 0, 7) && isInt(raw.x, 0, 7) && isInt(raw.y, 0, 7) && (raw.target === null || isInt(raw.target, 0, 7))) {
     return { t: "act", n: raw.n, unit: raw.unit, x: raw.x, y: raw.y, target: raw.target };
   }

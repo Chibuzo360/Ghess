@@ -121,3 +121,4 @@ Ranked play and a leaderboard from onchain events, and cosmetic board and piece 
 ## Credits
 
 Trap icons by [Icons8](https://icons8.com). Piece art: Toan Hoang (MIT) and RhosGFX (CC0).
+
