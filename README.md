@@ -6,7 +6,7 @@ I called it Ghess because it is basically chess, but the players have to guess w
 
 A two-player tactics game where the whole board is public and the two things that matter are not: **which unit is your King**, and **where your traps are**. Both stay encrypted onchain with Zama FHEVM.
 
-- **Play:** (https://ghess.pxxl.click/)
+- **Play:** https://ghess.pxxl.click/
 - **Video (3 min):** VIDEO_URL
 - **Contract (Sepolia):** [`0x35E95f2E26Fb595fe6BC4d006b15f752c55BD043`](https://sepolia.etherscan.io/address/0x35E95f2E26Fb595fe6BC4d006b15f752c55BD043)
 
