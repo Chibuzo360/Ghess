@@ -419,8 +419,23 @@ export class Chain {
     if (String(info.player0).toLowerCase() === this.address.toLowerCase()) throw new Error("That is your own game. Open the link in a different wallet.");
     const e = await this.encryptTraps(traps, 1, onStep);
     onStep?.("Joining the game…");
-    const rc = await this.send(async () => (await this.arena.join(BigInt(gameId), picks, e.tiles, e.proof)).wait(1, TX_TIMEOUT));
-    return { gameId, me: 1, fromBlock: rc.blockNumber, king: null, traps };
+    const before = await this.provider.getBlockNumber();
+    try {
+      const rc = await this.send(async () => (await this.arena.join(BigInt(gameId), picks, e.tiles, e.proof)).wait(1, TX_TIMEOUT));
+      return { gameId, me: 1, fromBlock: rc.blockNumber, king: null, traps };
+    } catch (err) {
+      // a public node can fail while reporting a transaction that did go through, so ask the chain before giving up
+      onStep?.("The node stumbled. Checking whether you got in…");
+      for (let i = 0; i < 10; i++) {
+        const now = await this.arena.getInfo(BigInt(gameId)).catch(() => null);
+        if (now && Number(now.phase) !== PHASE.Open) {
+          if (String(now.player1).toLowerCase() !== this.address.toLowerCase()) break;
+          return { gameId, me: 1, fromBlock: before, king: null, traps };
+        }
+        await sleep(4000);
+      }
+      throw err;
+    }
   }
 
   /** What the game creator picked, so a joiner can counter-pick. Player 0 is the creator. */
