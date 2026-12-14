@@ -1,16 +1,16 @@
 import { Fragment } from "react";
-import { ARCHER, BISHOP, KNIGHT, PAWN, ROOK, SHIELD, TYPE_NAMES, MAX_HP, ATK, UNITS, inReach, legalMoves, newState, same, TRAP_NAMES, TRAP_INFO, TURN_LIMIT, KILL_LIMIT, type State } from "../rules";
+import { QUEEN, BISHOP, KNIGHT, PAWN, ROOK, SHIELD, TYPE_NAMES, MAX_HP, ATK, UNITS, legalMoves, newState, same, TRAP_NAMES, TRAP_INFO, TURN_LIMIT, KILL_LIMIT, type State } from "../rules";
 import { TrapIcon, Crown, Token } from "../Sprites";
 import { boardVars, useSettings } from "../settings";
 import { MiniBoard } from "./MiniBoard";
 
 const BLURB: Record<number, string> = {
-  [KNIGHT]: "Jumps in an L. Hits all 8 neighbours.",
-  [ROOK]: "Slides up to 3, straight. Hits straight neighbours.",
-  [BISHOP]: "Slides up to 3, diagonal. Hits diagonal neighbours.",
-  [ARCHER]: "Steps 1. Shoots 2 to 3 tiles in a line.",
-  [SHIELD]: "Steps 1 straight. Very tough. Hits all 8 neighbours.",
-  [PAWN]: "Steps 1 straight, any direction. Hits all 8 neighbours.",
+  [KNIGHT]: "Jumps in an L, over anything.",
+  [ROOK]: "Slides up to 3, straight.",
+  [BISHOP]: "Slides up to 3, diagonal.",
+  [QUEEN]: "Slides up to 2, any direction.",
+  [SHIELD]: "One step, any direction. Very tough.",
+  [PAWN]: "One step, any direction.",
 };
 const HOME = { x: 3, y: 4 };
 /** An empty board with just this unit on it, so the diagram comes straight from the real rules. */
@@ -29,10 +29,7 @@ function Diagram({ unit }: { unit: number }) {
       cell={(x, y) => {
         const p = { x, y };
         if (same(p, HOME)) return { kids: <div className="unit"><Token type={idx} side="mine" /></div> };
-        const mv = moves.some((m) => same(m, p));
-        const hit = inReach(idx, HOME, p);
-        if (mv && hit) return { cls: "d-move d-hit" };
-        return { cls: mv ? "d-move" : hit ? "d-hit" : "" };
+        return { cls: moves.some((m) => same(m, p)) ? "d-move d-hit" : "" };
       }}
     />
   );
@@ -40,7 +37,7 @@ function Diagram({ unit }: { unit: number }) {
 
 export function Rules({ back }: { back: () => void }) {
   const { settings } = useSettings();
-  const types = [KNIGHT, ROOK, BISHOP, ARCHER, SHIELD, PAWN];
+  const types = [KNIGHT, ROOK, BISHOP, QUEEN, SHIELD, PAWN];
   return (
     <div className="screen rules" style={boardVars(settings.board)}>
       <div className="screenhead">
@@ -56,7 +53,7 @@ export function Rules({ back }: { back: () => void }) {
 
       <section>
         <h3>The units</h3>
-        <p className="small legend"><i className="lg move" /> where it can move <i className="lg hit" /> what it can hit from where it stands</p>
+        <p className="small legend"><i className="lg move" /> where it can move <i className="lg hit" /> and where it can strike: the same squares</p>
         <div className="unitgrid">
           {types.map((t) => {
             const idx = t === PAWN ? 5 : t;
@@ -71,7 +68,7 @@ export function Rules({ back }: { back: () => void }) {
             );
           })}
         </div>
-        <p className="small">The Pawns are not a pick: you always get six. A unit attacks by moving and striking in the same turn, or by striking from where it stands.</p>
+        <p className="small">The Pawns are not a pick: you always get six. As in chess, a unit strikes only where it can move. If the strike finishes the enemy, your unit takes its square; if not, it stays where it is. A turn is one move or one strike. A snared unit can still strike, but does not move.</p>
       </section>
 
       <section className="prose">

@@ -30,7 +30,7 @@ import {
   botTurn,
   checkLimit,
   closedAt,
-  inReach,
+  canStrike,
   isRooted,
   legalMoves,
   newState,
@@ -48,8 +48,32 @@ import {
   type Pt,
   type State,
 } from "./rules";
+import { MAX_AHEAD, apply, brokeText, canApply, loadFast, reconcile, saveFast, type Entry, type Move } from "./chain/fast";
+
+/** Shown while a move is on its way to the chain. Sepolia usually takes about 20 seconds. */
+function ThinkRing({ note }: { note?: string }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setLate(true), 20_000);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <div className="think" role="status">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <circle cx="18" cy="18" r="15.9" />
+        <circle className="fill" cx="18" cy="18" r="15.9" />
+      </svg>
+      <span>
+        {late ? "Still confirming…" : "Think ahead"}
+        <small>{note ?? (late ? "Sepolia is slow right now" : "usually about 20 s")}</small>
+      </span>
+    </div>
+  );
+}
 
 type Fx = { id: number; x: number; y: number; text: string; cls: string };
+/** A reply picked while the other player's move was still confirming. move = null means pass. */
+type Queued = { move: { unit: number; to: Pt; target: number | null } | null; theirTurns: number; myTurns: number };
 type Screen = "setup" | "locking" | "waiting" | "play";
 const errText = (e: any): string => String(e?.shortMessage ?? e?.reason ?? e?.message ?? e).slice(0, 220);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -65,7 +89,7 @@ function sceneState(): State | null {
   const scene = new URLSearchParams(window.location.search).get("scene");
   if (scene === "strike") {
     const s0 = newState(0, [{ x: 0, y: 3 }, { x: 1, y: 3 }, { x: 2, y: 3 }], [{ x: 5, y: 4 }, { x: 6, y: 4 }, { x: 7, y: 4 }]);
-    const mine = s0.units[0].map((u, i) => (i === 0 ? { ...u, x: 3, y: 4 } : u));
+    const mine = s0.units[0].map((u, i) => (i === 0 ? { ...u, x: 4, y: 4 } : u)); // a Knight's jump from the Pawn
     const theirs = s0.units[1].map((u, i) => (i === 5 ? { ...u, x: 2, y: 3 } : u));
     return { ...s0, units: [mine, theirs] as State["units"] };
   }
@@ -85,7 +109,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
   const [lockStep, setLockStep] = useState("");
   const [game, setGame] = useState<State>(() => scene ?? newState(0, [], []));
   const [sel, setSel] = useState<number | null>(null);
-  const [strikeFor, setStrikeFor] = useState<number | null>(null); // an enemy you tapped that can be hit from several tiles
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
@@ -112,14 +135,21 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
   const springChain = useRef<Promise<unknown>>(Promise.resolve());
   /** Set when the other player's move arrived over the live link before the chain showed it. */
   const liveAhead = useRef<{ turns: number; at: number } | null>(null);
-  /** Their move is on my board but not yet on chain: I can look, not play, so nothing is ever built on it. */
+  /** Their move is on my board but not yet on chain. I may queue one reply; nothing is sent until theirs lands. */
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [queued, setQueued] = useState<Queued | null>(null);
   /** They told us they are checking a trap; the chain has not shown it yet. */
   const enemyCheck = useRef<{ n: number; at: number } | null>(null);
   const [enemyChecking, setEnemyChecking] = useState(false);
   const liveRef = useRef<Live | null>(null);
   const [liveStatus, setLiveStatus] = useState<LiveStatus>("off");
   const settling = useRef(false);
+  const [kings, setKings] = useState<[number, number] | null>(null); // [mine, theirs], public after the game
+  /** Fast play. `q` is every move the chain has not shown yet, both sides, in order (see chain/fast.ts). */
+  const fast = useRef({ mine: false, theirs: false, q: [] as Entry[], sending: false, mined: -1, fails: 0 });
+  const [fastMine, setFastMine] = useState(false);
+  const [fastTheirs, setFastTheirs] = useState(false);
+  const [aheadBy, setAheadBy] = useState(0);
   const pendingSince = useRef<number | null>(null);
   const waitSignal = useRef({ stop: false });
   const limitSent = useRef(false);
@@ -133,26 +163,23 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
   gameRef.current = game;
   const busyText = busy ?? netBusy ?? (enemyChecking ? "The enemy is checking a trap…" : null);
   const playing = screen === "play";
-  const myTurn = playing && game.turn === 0 && !busyText && !game.over && !game.pending && !unconfirmed;
+  const myTurn = playing && game.turn === 0 && !busyText && !game.over && !game.pending && !queued && aheadBy < MAX_AHEAD;
   const origin = sel !== null ? game.units[0][sel] : null;
   const moves = useMemo(() => (sel !== null && myTurn ? legalMoves(game, 0, sel) : []), [game, sel, myTurn]);
-  /** For every enemy the selected unit can hit this turn: the tiles it can hit from (its own tile counts, no move needed). */
+  /** Every enemy the selected unit can strike this turn. A snared unit can still strike. */
   const plans = useMemo(() => {
-    const out = new Map<number, { now: boolean; spots: Pt[] }>();
+    const out = new Set<number>();
     if (sel === null || !origin || !myTurn) return out;
     for (let e = 0; e < UNITS; e++) {
       const t = game.units[1][e];
       if (t.hp <= 0 || damageOf(game, 0, sel, e) === 0) continue; // out of kills: a unit on 1 HP is safe from me
-      const now = inReach(sel, origin, t);
-      const spots = moves.filter((m) => inReach(sel, m, t));
-      if (now || spots.length) out.set(e, { now, spots });
+      if (canStrike(game, game.units[0][sel].kind, origin, t)) out.add(e);
     }
     return out;
-  }, [game, sel, origin?.x, origin?.y, moves, myTurn]);
-  const spotSet = strikeFor !== null ? plans.get(strikeFor)?.spots ?? [] : [];
-  const springs = useMemo(() => (myTurn ? springOptions(game, 0) : []), [game, myTurn]);
+  }, [game, sel, origin?.x, origin?.y, myTurn]);
+  const springs = useMemo(() => (myTurn && !unconfirmed && !aheadBy ? springOptions(game, 0) : []), [game, myTurn, unconfirmed, aheadBy]);
   // a deliberate empty check: the other player sees the same "checking a trap" as for a real one
-  const canBluff = myTurn && !game.sprung && game.trapUsed[0].some((used) => !used);
+  const canBluff = myTurn && !unconfirmed && !aheadBy && !game.sprung && game.trapUsed[0].some((used) => !used);
   const level = ringLevel(game);
   const ringIn = turnsToRing(game);
 
@@ -254,7 +281,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     if (online) return onlineAction(unit, to, target);
     const token = run.current;
     setSel(null);
-    setStrikeFor(null);
     const s = await perform(game, 0, unit, to, target, token); // optimistic: shown at once
     if (run.current !== token || s.over) return;
     setConfirming("Settling on-chain…");
@@ -268,7 +294,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     if (online) return onlineSpring(trap, victim);
     const token = run.current;
     setSel(null);
-    setStrikeFor(null);
     await doSpring(game, 0, trap, victim, token);
   }
 
@@ -276,7 +301,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     if (online) return onlinePass();
     const token = run.current;
     setSel(null);
-    setStrikeFor(null);
     const s = pass(game, 0);
     setGame(s);
     setConfirming("Settling on-chain…");
@@ -285,6 +309,111 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     setConfirming(null);
     await botMove(checkLimit(s), token);
   }
+
+  // ------------------------------------------------------------------ fast play
+  const fastActive = () => fast.current.mine && fast.current.theirs && liveRef.current?.status === "live";
+
+  function keepFast(gameId: string | undefined, q: Entry[]) {
+    fast.current.q = q;
+    setAheadBy(q.length);
+    if (gameId && chain?.address) saveFast(ARENA_ADDRESS, gameId, chain.address, { on: fast.current.mine, q });
+  }
+
+  function switchFast(on: boolean) {
+    fast.current.mine = on;
+    setFastMine(on);
+    keepFast(session?.gameId, fast.current.q);
+    void liveRef.current?.send({ t: "fast", n: on ? 1 : 0 });
+  }
+
+  function resetFast() {
+    fast.current = { mine: false, theirs: false, q: [], sending: false, mined: -1, fails: 0 };
+    setFastMine(false);
+    setFastTheirs(false);
+    setAheadBy(0);
+  }
+
+  /** Puts one move (mine or theirs) on the board ahead of the chain. */
+  function showAhead(g: State, e: Entry, gameId: string | undefined) {
+    const s = apply(g, e);
+    gameRef.current = s;
+    setGame(s);
+    if (e.move.kind === "act" && e.move.target !== null) {
+      const t = s.units[1 - e.seat][e.move.target];
+      hit(t.x, t.y);
+      pushFx(t.x, t.y, `-${s.last!.damage}`, "dmg");
+    }
+    keepFast(gameId, [...fast.current.q, e]);
+  }
+
+  function fastPlay(move: Move) {
+    if (!session) return;
+    const e: Entry = { seat: 0, n: game.turnsUsed[0], move };
+    setSel(null);
+    if (!canApply(game, e)) return;
+    showAhead(game, e, session.gameId);
+    void liveRef.current?.send(
+      move.kind === "pass"
+        ? { t: "pass", n: e.n }
+        : { t: "act", n: e.n, unit: move.unit, x: move.to.x, y: move.to.y, target: move.target },
+    );
+  }
+
+  /** Sends my oldest queued move, once the chain has caught up to it. */
+  function pump(sess: Session, snap: Snapshot) {
+    const f = fast.current;
+    const head = f.q[0];
+    if (!head || head.seat !== 0 || f.sending || snap.pending) return;
+    if (snap.state.turn !== 0 || snap.state.turnsUsed[0] !== head.n || head.n <= f.mined) return;
+    f.sending = true;
+    const sent = head.move.kind === "pass" ? chain.pass(sess) : chain.act(sess, head.move.unit, head.move.to, head.move.target);
+    sent
+      .then(() => {
+        f.mined = head.n;
+        f.fails = 0;
+      })
+      .catch((err) => {
+        if (fast.current !== f || ++f.fails < 3) return; // the next read tries again
+        f.fails = 0;
+        keepFast(sess.gameId, []);
+        void liveRef.current?.send({ t: "undo", n: head.n });
+        setErr("Your move could not be sent, so it and the moves after it were dropped: " + errText(err));
+      })
+      .finally(() => {
+        f.sending = false;
+      });
+  }
+
+  // tell the other player where my switch is (repeated, so a reload or a reconnect on either side catches up)
+  useEffect(() => {
+    if (!online || screen !== "play" || liveStatus !== "live") return;
+    const tell = () => void liveRef.current?.send({ t: "fast", n: fast.current.mine ? 1 : 0 });
+    tell();
+    const t = window.setInterval(tell, 4000);
+    return () => window.clearInterval(t);
+  }, [online, screen, liveStatus]);
+
+  // the game is over: the contract has made both Kings public, so fetch them and show them
+  const ended = screen === "play" && !!game.over;
+  useEffect(() => {
+    setKings(null);
+    if (!ended) return;
+    if (!online) return setKings([game.king[0], game.king[1]]);
+    if (!session) return;
+    let dead = false;
+    (async () => {
+      for (let i = 0; i < 6 && !dead; i++) {
+        try {
+          const k = await chain.revealKings(session);
+          if (!dead) setKings(k);
+          return;
+        } catch {
+          await sleep(5000); // the network may not have caught up yet
+        }
+      }
+    })();
+    return () => { dead = true; };
+  }, [ended, session?.gameId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------------ on-chain mode
   /** Adopt the chain's state. Anything that changed while we were not looking (the other player's move, a trap answer)
@@ -297,7 +426,14 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
       else return;
     }
     const prev = gameRef.current;
-    const next = snap.state;
+    let next = snap.state;
+    if (fast.current.q.length) {
+      if (!snap.log) return; // read before the first queued move: the next read has the log
+      const r = reconcile(snap.state, snap.log, fast.current.q);
+      keepFast(session?.gameId, r.queue);
+      if (r.broke) setErr(brokeText(r.broke));
+      next = r.state;
+    }
     if (prev) {
       let last = prev.last;
       for (const p of [0, 1] as Player[]) {
@@ -326,7 +462,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
   }
 
   async function syncOnce(sess: Session) {
-    const snap = await chain.snapshot(sess);
+    const snap = await chain.snapshot(sess, fast.current.q.length > 0);
     if (inflight.current === 0) adopt(snap);
     return snap;
   }
@@ -341,12 +477,13 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
         try {
           if (inflight.current > 0) await sleep(1000);
           else {
-            const snap = await chain.snapshot(session);
+            const snap = await chain.snapshot(session, fast.current.q.length > 0);
             if (stop) return;
             if (inflight.current > 0) continue; // I clicked while this read was on its way: it is out of date
             const ec = enemyCheck.current;
             if (ec && (snap.pending || snap.state.sprung || snap.state.turnsUsed[1] > ec.n || Date.now() - ec.at > 45000)) setCheck(null);
             adopt(snap);
+            pump(session, snap);
             if (snap.pending) {
               setNetBusy(
                 snap.pending.kind === "trap"
@@ -373,7 +510,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
         } catch {
           /* transient network trouble: try again */
         }
-        await sleep(liveAhead.current || enemyCheck.current ? 1500 : 3500);
+        await sleep(liveAhead.current || enemyCheck.current || fast.current.q.length ? 1500 : 3500);
       }
     })();
     return () => { stop = true; };
@@ -437,11 +574,18 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     saveSession(s, chain.address);
     setSession(s);
     setAhead(null);
+    setQueued(null);
     setCheck(null);
-    const snap = await chain.snapshot(s);
-    setGame(snap.state);
+    resetFast();
+    const saved = loadFast(ARENA_ADDRESS, s.gameId, chain.address);
+    const snap = await chain.snapshot(s, saved.q.length > 0);
+    const r = saved.q.length ? reconcile(snap.state, snap.log!, saved.q) : null;
+    fast.current.mine = saved.on;
+    setFastMine(saved.on);
+    keepFast(s.gameId, r ? r.queue : []);
+    if (r?.broke) setErr(brokeText(r.broke));
+    setGame(r ? r.state : snap.state);
     setSel(null);
-    setStrikeFor(null);
     setFx([]);
     setScreen("play");
   }
@@ -539,7 +683,21 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
   /** The other player's move, straight from his browser. Shown at once; the chain confirms it later. */
   function applyLive(m: LiveMsg) {
     const g = gameRef.current;
+    const f = fast.current;
+    const gameId = liveRef.current?.gameId;
+    if (m.t === "fast") {
+      f.theirs = m.n === 1;
+      setFastTheirs(f.theirs);
+      return;
+    }
     if (m.t === "undo") {
+      const at = f.q.findIndex((e) => e.seat === 1 && e.n === m.n);
+      if (at >= 0) {
+        keepFast(gameId, f.q.slice(0, at)); // the next read puts the board back
+        setErr("The other player's move did not go through.");
+        return;
+      }
+      setQueued((q) => (q && q.theirTurns === m.n + 1 ? null : q)); // it answered a move that never happened
       if (enemyCheck.current?.n === m.n) setCheck(null);
       if (liveAhead.current?.turns === m.n + 1) {
         setAhead(null); // the next read puts the board back
@@ -550,15 +708,19 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     if (!g || g.over || g.pending || g.turn !== 1 || m.n !== g.turnsUsed[1]) return;
     if (m.t === "check") return setCheck({ n: m.n, at: Date.now() });
     setCheck(null);
+    if (f.mine && f.theirs) {
+      const move: Move = m.t === "pass" ? { kind: "pass" } : { kind: "act", unit: m.unit, to: { x: m.x, y: MAX - m.y }, target: m.target };
+      const e: Entry = { seat: 1, n: m.n, move };
+      if (canApply(g, e)) showAhead(g, e, gameId);
+      return;
+    }
     if (m.t === "pass") {
       setGame(pass(g, 1));
       setAhead({ turns: g.turnsUsed[1] + 1, at: Date.now() });
       return;
     }
     const to = { x: m.x, y: MAX - m.y }; // his board is mine turned upside down
-    const u = g.units[1][m.unit];
-    if (!u || u.hp <= 0 || !legalMoves(g, 1, m.unit).some((p) => same(p, to))) return;
-    if (m.target !== null && g.units[0][m.target].hp <= 0) return;
+    if (!canApply(g, { seat: 1, n: m.n, move: { kind: "act", unit: m.unit, to, target: m.target } })) return;
     const s = act(g, 1, m.unit, to, m.target);
     setGame(s);
     if (m.target !== null) {
@@ -616,11 +778,34 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     };
   }, [screen, session?.gameId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Their move is still confirming: keep my reply in the browser instead of sending it. */
+  function queueReply(move: Queued["move"]) {
+    setSel(null);
+    setQueued({ move, theirTurns: game.turnsUsed[1], myTurns: game.turnsUsed[0] });
+  }
+
+  // send the queued reply once their move is on chain, or drop it if the board is not the one I answered
+  useEffect(() => {
+    if (!queued || unconfirmed || busyText || game.pending) return;
+    setQueued(null);
+    if (game.over) return;
+    if (game.turn !== 0 || game.turnsUsed[1] !== queued.theirTurns || game.turnsUsed[0] !== queued.myTurns) {
+      setErr("Your queued move was dropped because the other player's move did not land.");
+      return;
+    }
+    const q = queued.move;
+    if (!q) return void onlinePass();
+    if (!canApply(game, { seat: 0, n: game.turnsUsed[0], move: { kind: "act", ...q } }))
+      return setErr("Your queued move is no longer possible. Pick another.");
+    void onlineAction(q.unit, q.to, q.target);
+  }, [queued, unconfirmed, busyText, game]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function onlineAction(unit: number, to: Pt, target: number | null) {
     if (!session) return;
+    if (liveAhead.current) return queueReply({ unit, to, target });
+    if (fastActive() || fast.current.q.length) return fastPlay({ kind: "act", unit, to, target });
     const before = game;
     setSel(null);
-    setStrikeFor(null);
     const s = { ...act(game, 0, unit, to, target), pending: null }; // optimistic; the chain has the final word
     setGame(s);
     if (target !== null) {
@@ -655,7 +840,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     const before = game;
     const v = game.units[1][victim];
     setSel(null);
-    setStrikeFor(null);
     // The owner already knows it is a hit (the button only shows when an enemy stands on his trap), so show it now.
     const r = springTrap(game, 0, trap, victim);
     if (r.hit) {
@@ -695,9 +879,10 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
 
   async function onlinePass() {
     if (!session) return;
+    if (liveAhead.current) return queueReply(null);
+    if (fastActive() || fast.current.q.length) return fastPlay({ kind: "pass" });
     const before = game;
     setSel(null);
-    setStrikeFor(null);
     setGame(pass(game, 0));
     const n = before.turnsUsed[0];
     let told = false;
@@ -774,7 +959,6 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     const g = newState(first, placed as Pt[], randomTraps(), [picks, randomPicks()]);
     setGame(g);
     setSel(null);
-    setStrikeFor(null);
     setFx([]);
     setScreen("play");
     if (first === 1) {
@@ -795,13 +979,14 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     }
     setSession(null);
     setAhead(null);
+    setQueued(null);
+    resetFast();
     setCheck(null);
     setNetBusy(null);
     setErr(null);
     setBusy(null);
     setConfirming(null);
     setSel(null);
-    setStrikeFor(null);
     setFx([]);
     setGame(newState(0, [], [])); // clears the old result so the end screen stops covering the board
     setPlaced([null, null, null]);
@@ -823,21 +1008,14 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     setBluffing(false);
     if (occ && occ.player === 0) {
       setSel(sel === occ.unit ? null : occ.unit);
-      setStrikeFor(null);
       return;
     }
     if (sel === null) return;
     if (occ && occ.player === 1) {
-      const plan = plans.get(occ.unit);
-      if (!plan) return;
-      if (plan.now) return void myAction(sel, { x: origin!.x, y: origin!.y }, occ.unit); // already in reach: strike where you stand
-      if (plan.spots.length === 1) return void myAction(sel, plan.spots[0], occ.unit); // one way to do it: just do it
-      setStrikeFor(occ.unit); // several ways: tap one of the marked tiles
+      if (plans.has(occ.unit)) void myAction(sel, { x: origin!.x, y: origin!.y }, occ.unit);
       return;
     }
-    if (strikeFor !== null && spotSet.some((m) => same(m, p))) return void myAction(sel, p, strikeFor);
-    if (moves.some((m) => same(m, p))) return void myAction(sel, p, null); // a plain move is one tap
-    setStrikeFor(null);
+    if (moves.some((m) => same(m, p))) void myAction(sel, p, null); // a plain move is one tap
   }
 
   const myKing = game.king[0];
@@ -874,9 +1052,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
     if (isSelHere) cls.push("sel");
     if (game.last && (same(game.last.from, p) || same(game.last.to, p))) cls.push("lastmove");
     if (myTurn && sel !== null && moves.some((m) => same(m, p))) cls.push("move");
-    if (spotSet.some((m) => same(m, p))) cls.push("spot");
     if (occ && occ.player === 1 && plans.has(occ.unit)) cls.push("target");
-    if (occ && occ.player === 1 && strikeFor === occ.unit) cls.push("chosen");
     if (occ && occ.player === 1 && springs.some((s) => s.victim === occ.unit)) cls.push("trapped");
     if (flash && same(flash, p)) cls.push("flash");
 
@@ -932,6 +1108,12 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
             </label>
           )}
           {online && playing && (
+            <label className="switch" title="Keep moving while the chain catches up. Both players must switch it on. It trusts your opponent not to change a move after showing it.">
+              <input type="checkbox" checked={fastMine} disabled={aheadBy > 0} onChange={(e) => switchFast(e.target.checked)} />
+              Fast play{fastMine && !fastTheirs ? " (waiting for them)" : !fastMine && fastTheirs ? " (they are ready)" : ""}
+            </label>
+          )}
+          {online && playing && (
             <span className="mode" title="Moves travel straight between the two browsers, the chain confirms them">
               Live link: {liveStatus === "live" ? "connected" : liveStatus === "connecting" ? "connecting…" : "unavailable, using the chain only"}
             </span>
@@ -983,7 +1165,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
                 </span>
               </div>
               <div className={"whoturn " + (result ? "" : game.turn === 0 ? "mine" : "foe")}>
-                {result ? "game over" : game.turn === 1 ? "enemy's move" : unconfirmed ? "confirming their move…" : "your move"}
+                {result ? "game over" : game.turn === 1 ? "enemy's move" : queued ? "move queued" : "your move"}
               </div>
             </div>
           ) : (
@@ -1008,11 +1190,17 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
             {playing && busyText && !result && (
               <div className="toast"><span className="spin" />{busyText}</div>
             )}
-            {playing && confirming && !busyText && !result && (
-              <div className="chip"><span className="spin small" />{confirming}</div>
+            {playing && aheadBy > 0 && !busyText && !result && (
+              <div className="chip">
+                <span className="spin small" />
+                {game.pending ? "Kill: the King check runs once the chain catches up." : aheadBy >= MAX_AHEAD ? "Waiting for the chain to catch up." : `${aheadBy} ${aheadBy === 1 ? "move" : "moves"} on the way to the chain`}
+              </div>
             )}
-            {playing && unconfirmed && game.turn === 0 && !busyText && !confirming && !result && (
-              <div className="chip"><span className="spin small" />Confirming their move. Then you play.</div>
+            {playing && queued && !result && (
+              <div className="chip">
+                <span className="spin small" />Move queued. It sends when theirs confirms.
+                <button className="btn ghost" onClick={() => setQueued(null)}>Cancel</button>
+              </div>
             )}
             {screen === "waiting" && session && (
               <div className="busy">
@@ -1028,7 +1216,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
                 <button className="linkbtn" disabled={cancelling} onClick={leaveWaiting}>Back to the lobby</button>
               </div>
             )}
-            {online && playing && !result && game.turn === 1 && !busyText && !confirming && (
+            {online && playing && !result && game.turn === 1 && !busyText && !confirming && !aheadBy && (
               <div className="chip"><span className="spin small" />Waiting for the other player…</div>
             )}
             {screen === "locking" && (
@@ -1048,10 +1236,18 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
                       ? youWon ? "The other player gave up." : "You gave up."
                       : `${result.reason === "kills" ? "Both sides are out of kills" : "Turn limit reached"} · HP ${totalHp(game, 0)} vs ${totalHp(game, 1)}`}
                 </p>
+                {kings && result.reason !== "cancel" && (
+                  <p className="small">
+                    Kings revealed: yours was the {nameOf(game.units[0][kings[0]], kings[0])}, theirs was the {nameOf(game.units[1][kings[1]], kings[1])}.
+                  </p>
+                )}
                 <button className="btn" onClick={backToSetup}>Play again</button>
               </div>
             )}
           </div>
+          {playing && !queued && !busyText && !result && (confirming || (unconfirmed && game.turn === 0)) && (
+            <ThinkRing note={confirming ? undefined : "You can queue your reply."} />
+          )}
 
           {playing && springs.length > 0 && (
             <div className="springbar">
@@ -1078,9 +1274,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
               ? "Selected trap is highlighted in the panel. Click a tile in the highlighted band to place it, click another tile to move it."
               : sel === null
                 ? "Click one of your units to see where it can go."
-                : strikeFor !== null
-                  ? "Several tiles work for this strike. Tap one of the marked tiles."
-                  : "Tap a white dot to move there. Tap a red enemy to strike it (the unit steps into range if it has to). A “Kill” badge means the hit finishes it."}
+                : "Tap a white dot to move there. Tap a red enemy to strike it. If the strike finishes it, your unit takes the square."}
           </p>
         </section>
 
@@ -1186,7 +1380,7 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
                 {Array.from({ length: UNITS }).map((_, i) => {
                   const u = game.units[0][i];
                   return (
-                    <li key={i} className={(u.hp <= 0 ? "dead " : "") + (sel === i ? "on" : "")} onClick={() => u.hp > 0 && myTurn && (setSel(i), setStrikeFor(null))}>
+                    <li key={i} className={(u.hp <= 0 ? "dead " : "") + (sel === i ? "on" : "")} onClick={() => u.hp > 0 && myTurn && setSel(i)}>
                       <span className="nm">{nameOf(u, i)}{i === myKing && <small>King</small>}{isRooted(game, 0, i) && u.hp > 0 && <small>snared</small>}{u.weak && u.hp > 0 && <small>venom</small>}</span>
                       <i className="hpbar"><b style={{ width: `${(u.hp / MAX_HP[u.kind]) * 100}%` }} /></i>
                       <em>{u.hp}/{MAX_HP[u.kind]}</em>
@@ -1207,8 +1401,8 @@ export default function Game({ onExit, online = false }: { onExit: () => void; o
 
               {sel !== null && (
                 <p className="small">
-                  {TYPE_NAMES[game.units[0][sel].kind]}: deals {attackOf(game.units[0][sel].kind, game.units[0][sel].weak)} damage.{" "}
-                  {["Jumps in an L. Hits all 8 neighbours.", "Slides up to 3, straight. Hits straight neighbours.", "Slides up to 3, diagonal. Hits diagonal neighbours.", "Steps 1. Shoots 2–3 tiles in a line.", "Steps 1 straight. Tough. Hits all 8 neighbours.", "Steps 1 straight. Hits all 8 neighbours."][game.units[0][sel].kind]}
+                  {TYPE_NAMES[game.units[0][sel].kind]}: moves and strikes the same way. Deals {attackOf(game.units[0][sel].kind, game.units[0][sel].weak)} damage.{" "}
+                  {["Jumps in an L.", "Slides up to 3, straight.", "Slides up to 3, diagonal.", "Slides up to 2, any direction.", "One step, any direction. Tough.", "One step, any direction."][game.units[0][sel].kind]}
                 </p>
               )}
               <p className="small">The storm hurts units on tinted tiles by 1 HP at each surge (never below 1). It never blocks a tile, so leave the edges before it surges.</p>

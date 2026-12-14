@@ -9,7 +9,8 @@ export type LiveMsg =
   | { t: "act"; n: number; unit: number; x: number; y: number; target: number | null }
   | { t: "pass"; n: number }
   | { t: "check"; n: number } // "I am checking a trap": show it on his screen at once
-  | { t: "undo"; n: number }; // "that one failed": drop it
+  | { t: "undo"; n: number } // "that one failed": drop it
+  | { t: "fast"; n: number }; // my Fast play switch: 1 = on, 0 = off
 export type LiveStatus = "connecting" | "live" | "off";
 
 /** The exact text that is signed. Built field by field so key order can never differ between the two sides. */
@@ -23,7 +24,7 @@ const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 
 /** Returns the message if it is well formed, otherwise null. */
 export function parseLiveMsg(raw: any): LiveMsg | null {
   if (!raw || typeof raw !== "object") return null;
-  if ((raw.t === "pass" || raw.t === "check" || raw.t === "undo") && isInt(raw.n, 0, 999)) return { t: raw.t, n: raw.n };
+  if ((raw.t === "pass" || raw.t === "check" || raw.t === "undo" || raw.t === "fast") && isInt(raw.n, 0, 999)) return { t: raw.t, n: raw.n };
   if (raw.t === "act" && isInt(raw.n, 0, 999) && isInt(raw.unit, 0, 7) && isInt(raw.x, 0, 7) && isInt(raw.y, 0, 7) && (raw.target === null || isInt(raw.target, 0, 7))) {
     return { t: "act", n: raw.n, unit: raw.unit, x: raw.x, y: raw.y, target: raw.target };
   }
@@ -49,6 +50,10 @@ export class Live {
   private fails = 0;
 
   constructor(private o: LiveOptions) {}
+
+  get gameId() {
+    return this.o.gameId;
+  }
 
   private pid(seat: number) {
     return `ghess-${this.o.arena.slice(2, 10).toLowerCase()}-g${this.o.gameId}-s${seat}`;

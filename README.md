@@ -1,10 +1,14 @@
 # Ghess
 
+> This project is not audited, endorsed or operated by Zama. Use at your own risk.
+
+I called it Ghess because it is basically chess, but the players have to guess who to kill.
+
 A two-player tactics game where the whole board is public and the two things that matter are not: **which unit is your King**, and **where your traps are**. Both stay encrypted onchain with Zama FHEVM.
 
 - **Play:** LIVE_APP_URL
 - **Video (3 min):** VIDEO_URL
-- **Contract (Sepolia):** [`0xc01cD8E2bA988d0de943023b2d39a129b71303fe`](https://sepolia.etherscan.io/address/0xc01cD8E2bA988d0de943023b2d39a129b71303fe)
+- **Contract (Sepolia):** [`0x35E95f2E26Fb595fe6BC4d006b15f752c55BD043`](https://sepolia.etherscan.io/address/0x35E95f2E26Fb595fe6BC4d006b15f752c55BD043)
 
 ## Why it needs FHE
 
@@ -17,17 +21,19 @@ On a public chain this is impossible without encryption: anyone could read the K
 1. Each player has 8 units on an 8x8 board: 2 specials you pick, and 6 Pawns.
 2. Each player secretly places 3 traps in the middle four rows.
 3. A hidden coin decides who moves first.
-4. On your turn, move one unit, attack with it, or both. You may also check one trap.
+4. On your turn, move one unit or strike with one. You may also check one trap.
 5. **Win by killing the enemy King.**
 
-| Unit | HP | Attack | Moves | Strikes |
-|---|---|---|---|---|
-| Knight | 4 | 3 | L-shaped jump | any of 8 neighbours |
-| Rook | 5 | 2 | up to 3, straight | straight neighbours |
-| Bishop | 4 | 2 | up to 3, diagonal | diagonal neighbours |
-| Archer | 3 | 2 | 1 step, any direction | 2 or 3 tiles away, in a line |
-| Shield | 7 | 1 | 1 step, straight | any of 8 neighbours |
-| Pawn | 2 | 1 | 1 step, straight | any of 8 neighbours |
+Strikes work as in chess: a unit can strike only a square it could move to. If the strike finishes the target, the unit takes that square. If the target survives, the unit stays where it was. A snared unit can still strike, but does not move.
+
+| Unit | HP | Attack | Moves and strikes |
+|---|---|---|---|
+| Knight | 4 | 3 | L-shaped jump |
+| Rook | 5 | 2 | up to 3, straight |
+| Bishop | 4 | 2 | up to 3, diagonal |
+| Queen | 3 | 2 | up to 2, any direction |
+| Shield | 7 | 1 | 1 step, any direction |
+| Pawn | 2 | 1 | 1 step, any direction |
 
 | Trap | Effect when sprung |
 |---|---|
@@ -45,6 +51,12 @@ A trap does nothing until its owner checks it on their own turn. Checking an ene
 
 There is also a practice mode against a bot that runs entirely in the browser.
 
+## Fast play (optional, off by default)
+
+Both players can switch on Fast play. Moves then go browser to browser at once and reach the chain afterwards, in order, with at most about four waiting. Each browser sends only its own moves, and a kill stops the queue until the chain answers whether it was the King. If the chain records something different, or a move never lands, the board falls back to the chain's.
+
+The trade-off: the contract still checks that every move is legal, but it cannot force a player to send the same move they showed over the live link. A modified or dishonest client could see your reply and then send a different move. The app detects this and says so, but cannot prevent it. Leave Fast play off against someone you do not trust.
+
 ## Confidentiality design
 
 | Data | Visibility | How |
@@ -52,16 +64,18 @@ There is also a practice mode against a bot that runs entirely in the browser.
 | Positions, HP, picks, moves | Public | plain storage |
 | Which unit is the King | Owner only | `FHE.randEuint8(8)`, `FHE.allow(owner)` |
 | Trap tiles | Owner only | encrypted input, `FHE.allow(owner)` |
+| Both Kings, after the game | Public once it ends | `FHE.makePubliclyDecryptable` when the game finishes, so anyone can check the result |
 | First mover | Hidden until both have joined, then public | `FHE.randEbool()`, public decryption |
 | "Was that unit the King?" | Public, one bit, after a kill | `FHE.eq`, public decryption |
 | "Was that unit on my trap?" | Public, one bit, when checked | `FHE.eq`, public decryption |
 
 Points worth checking in [`contracts/GhessArena.sol`](contracts/GhessArena.sol):
 
-- **The King is never decrypted publicly.** Only the result of an equality test on a dead unit is.
+- **The King stays secret while it matters.** During a game only the result of an equality test on a dead unit is public. When the game ends both Kings are opened, and the app shows them, so players can verify the result was honest.
 - **Neither player can lie.** Every public answer is submitted with a KMS signature that the contract verifies (`FHE.checkSignatures`) before acting on it. Anyone may submit it, so a losing player cannot hold the game hostage by withholding it.
 - **Randomness is generated onchain** by the FHEVM. No player, server or deployer chooses or can read it in advance. The draw over 8 is uniform.
 - **Bad encrypted input cannot break a game.** A contract cannot reject a value it cannot see, so trap tiles are folded into the legal zone: `16 + (value mod 32)`.
+- **No confidential tokens.** Ghess has no stakes, balances or rewards, so ERC-7984 does not apply to it.
 - **FHE work is kept small.** Movement and combat are plain logic. Encrypted work is the draws and input handling at the start, then one comparison per kill and one per trap check.
 
 ## Playing it
@@ -97,7 +111,7 @@ The contract address is set in `frontend/src/chain/config.ts`.
 ```
 contracts/GhessArena.sol     the game
 test/GhessArena.ts           rules, traps, King check, storm, draft
-test/ArenaV23.ts             kill limit, pawn reach, cancel, app and contract agreement
+test/ArenaV23.ts             kill limit, cancel, app and contract agreement
 deploy/deploy_arena.ts       deployment
 frontend/src/rules.ts        TypeScript copy of the public rules
 frontend/src/chain/          contract client, FHE decryption, live link
@@ -117,6 +131,8 @@ frontend/src/chain/          contract client, FHE decryption, live link
 ## Next
 
 Ranked play and a leaderboard from onchain events, and cosmetic board and piece sets.
+
+A store with its own wallet was planned, and was scrapped from this version.
 
 ## Credits
 

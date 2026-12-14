@@ -1,6 +1,6 @@
 // Resolves unit art. Piece sets live in src/assets/pieces/<set>/<w|b><K|Q|R|B|N|P>.webp.
-// Your own Archer and Shield live in src/assets/custom (see the README there) and are found automatically.
-import { ARCHER, BISHOP, KNIGHT, ROOK, SHIELD } from "./rules";
+// Your own Shield lives in src/assets/custom (see the README there) and are found automatically.
+import { BISHOP, KNIGHT, QUEEN, ROOK, SHIELD } from "./rules";
 
 const sets = import.meta.glob("./assets/pieces/*/*.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
 const custom = import.meta.glob("./assets/custom/*.{svg,png,webp}", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
@@ -16,17 +16,13 @@ export function codeFor(unit: number): "N" | "R" | "B" | "P" | "Q" {
   if (unit === KNIGHT) return "N";
   if (unit === ROOK) return "R";
   if (unit === BISHOP) return "B";
-  if (unit === ARCHER) return "Q"; // stand-in until you draw your own Archer
+  if (unit === QUEEN) return "Q";
   return "P";
 }
 
 export function pieceSrc(set: string, side: Side, unit: number): string {
   if (unit === SHIELD) {
     const own = customUrl("shield", side);
-    if (own) return own;
-  }
-  if (unit === ARCHER) {
-    const own = customUrl("archer", side);
     if (own) return own;
   }
   return sets[`./assets/pieces/${set}/${side}${codeFor(unit)}.webp`] ?? "";

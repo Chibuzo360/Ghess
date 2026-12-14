@@ -10,6 +10,7 @@ import abi from "./abi.json";
 import { ARENA_ADDRESS, CHAIN_HEX, CHAIN_ID, DEPLOY_BLOCK, RPC_URLS } from "./config";
 import { MAX, PAWN, TRAPS, UNITS, type Player, type Pt, type Scar, type State, type Unit } from "../rules";
 
+import type { Logged } from "./fast";
 export const NO_TARGET = 255;
 export const PHASE = { Open: 0, Seeding: 1, Playing: 2, Resolving: 3, Finished: 4 } as const;
 
@@ -24,6 +25,7 @@ export interface Session {
 
 export interface Snapshot {
   state: State;
+  log?: [Logged[], Logged[]]; // every turn so far, by local seat. Only read for Fast play
   phase: number;
   me: 0 | 1;
   opponent: string;
@@ -491,13 +493,22 @@ export class Chain {
     return { ...s, king, traps: traps.slice(0, TRAPS) };
   }
 
+  /** Both Kings, by seat (mine first). Only works once the game has finished: the contract opens them then. */
+  async revealKings(s: Session): Promise<[number, number]> {
+    const id = BigInt(s.gameId);
+    const handles: string[] = [await this.arena.getKingHandle(id, s.me), await this.arena.getKingHandle(id, 1 - s.me)];
+    const r = await within<any>(60_000, "The Zama relayer", this.fhe.publicDecrypt(handles));
+    const get = (h: string) => Number(r.clearValues[Object.keys(r.clearValues).find((k) => k.toLowerCase() === h.toLowerCase()) as string]);
+    return [get(handles[0]), get(handles[1])];
+  }
+
   // ------------------------------------------------------------------ reading the game
   /** The whole game as it was in ONE block, never older than what we have already seen. */
-  async snapshot(s: Session): Promise<Snapshot> {
+  async snapshot(s: Session, withLog = false): Promise<Snapshot> {
     return retry("Reading the game", async () => {
       const block = await this.provider.getBlockNumber();
       if (block < this.seenBlock) throw new Error("the Sepolia node is behind");
-      const [game, head] = await within(20_000, "The Sepolia node", Promise.all([this.readGame(s, block), this.provider.getBlock(block)]));
+      const [game, head] = await within(20_000, "The Sepolia node", Promise.all([this.readGame(s, block, withLog), this.provider.getBlock(block)]));
       if (!head) throw new Error("the Sepolia node is behind");
       const snap: Snapshot = { ...game, chainTime: head.timestamp };
       this.seenBlock = Math.max(this.seenBlock, block);
@@ -505,7 +516,7 @@ export class Chain {
     });
   }
 
-  private async readGame(s: Session, block: number): Promise<Omit<Snapshot, "chainTime">> {
+  private async readGame(s: Session, block: number, withLog: boolean): Promise<Omit<Snapshot, "chainTime">> {
     const at = { blockTag: block };
     const id = BigInt(s.gameId);
     const me = s.me;
@@ -572,7 +583,35 @@ export class Chain {
             mine: Number(pend.actor) === me,
           }
         : null;
-    return { state, phase, me, opponent: String(me === 0 ? info.player1 : info.player0), deadline: Number(info.deadline), pending };
+    const log = withLog ? await this.readLog(s, block) : undefined;
+    return { state, log, phase, me, opponent: String(me === 0 ? info.player1 : info.player0), deadline: Number(info.deadline), pending };
+  }
+
+  private async readLog(s: Session, block: number): Promise<[Logged[], Logged[]]> {
+    const id = BigInt(s.gameId);
+    const from = s.fromBlock || DEPLOY_BLOCK || 0;
+    const f = this.arena.filters;
+    const events = (
+      await Promise.all([f.Acted(id), f.Passed(id), f.TimedOut(id)].map((q) => this.arena.queryFilter(q, from, block)))
+    ).flat() as any[];
+    events.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
+    const log: [Logged[], Logged[]] = [[], []];
+    for (const e of events) {
+      const seat = Number(e.args.player) === s.me ? 0 : 1;
+      const name = e.eventName;
+      if (name === "Passed") log[seat].push({ kind: "pass" });
+      else if (name === "TimedOut") log[seat].push({ kind: "timeout" });
+      else {
+        const target = Number(e.args.target);
+        log[seat].push({
+          kind: "act",
+          unit: Number(e.args.unit),
+          to: { x: Number(e.args.toX), y: this.absY(s.me, Number(e.args.toY)) },
+          target: target === NO_TARGET ? null : target,
+        });
+      }
+    }
+    return log;
   }
 
   // ------------------------------------------------------------------ playing

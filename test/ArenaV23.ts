@@ -20,7 +20,7 @@ type State = any;
 
 const NO_TARGET = 255;
 
-describe("GhessArena v2.3: kill limit, pawn reach, cancel", function () {
+describe("GhessArena v2.4: kill limit, pawn reach, cancel, app agreement", function () {
   this.timeout(600000);
   let arena: any, addr: string, players: any[];
 
@@ -107,6 +107,9 @@ describe("GhessArena v2.3: kill limit, pawn reach, cancel", function () {
           if (s.pending) { await resolve(id); s = resolveKill(s); }
         }
         const chain = await arena.getUnits(id);
+        const all = [...s.units[0], ...s.units[1]] as any[];
+        expect(Array.from(chain.xs, Number)).to.deep.eq(all.map((u) => u.x)); // squares too: kills move the striker
+        expect(Array.from(chain.ys, Number)).to.deep.eq(all.map((u) => u.y));
         expect(Array.from(chain.hps, Number)).to.deep.eq([...s.units[0], ...s.units[1]].map((u: any) => u.hp));
         expect(Array.from(await arena.getKills(id), Number)).to.deep.eq(s.kills);
         if (!s.over) {

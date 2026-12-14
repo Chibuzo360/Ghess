@@ -1,4 +1,4 @@
-// Plain TypeScript copy of the GhessArena v2.3 rules (contracts/GhessArena.sol), used by mock mode and by the UI
+// Plain TypeScript copy of the GhessArena v2.4 rules (contracts/GhessArena.sol), used by mock mode and by the UI
 // to highlight legal moves. Everything on the board is public, so the real client can use the same functions
 // on state it reads from the chain. The secrets are each player's King and each player's 3 traps.
 
@@ -14,12 +14,13 @@ export const KILL_LIMIT = 4; // after this many kills your attacks still hurt bu
 export const RING_START = 20; // the storm first surges after 20 total turns
 export const RING_STEP = 14; // then again 14 turns later
 export const MAX_RING = 2; // two surges in total
-export const MAX_SLIDE = 3;
+export const MAX_SLIDE = 3; // Rook and Bishop
+export const QUEEN_SLIDE = 2;
 
-export const KNIGHT = 0, ROOK = 1, BISHOP = 2, ARCHER = 3, SHIELD = 4, PAWN = 5;
-export const TYPE_NAMES = ["Knight", "Rook", "Bishop", "Archer", "Shield", "Pawn", "Pawn", "Pawn"] as const;
+export const KNIGHT = 0, ROOK = 1, BISHOP = 2, QUEEN = 3, SHIELD = 4, PAWN = 5;
+export const TYPE_NAMES = ["Knight", "Rook", "Bishop", "Queen", "Shield", "Pawn", "Pawn", "Pawn"] as const;
 export const SPECIALS = 2; // each player picks 2 special units, every other unit is a Pawn
-export const SPECIAL_KINDS = [KNIGHT, ROOK, BISHOP, ARCHER, SHIELD];
+export const SPECIAL_KINDS = [KNIGHT, ROOK, BISHOP, QUEEN, SHIELD];
 export const FILES = "abcdefgh";
 /** Slot s starts on this column (see SX below). A Pawn is named after the column its slot started on. */
 export const START_X = [2, 0, 6, 4, 3, 1, 5, 7];
@@ -141,19 +142,28 @@ export function occupant(s: State, p: Pt): { player: Player; unit: number } | nu
   return null;
 }
 
-export function canMove(s: State, unit: number, from: Pt, to: Pt): boolean {
-  if (!inBoard(to) || occupant(s, to)) return false;
-  const dx = abs(from.x - to.x), dy = abs(from.y - to.y);
+/** The shape of each unit's pattern, ignoring anything in the way. */
+export function inReach(unit: number, a: Pt, b: Pt): boolean {
+  const dx = abs(a.x - b.x), dy = abs(a.y - b.y), cheb = Math.max(dx, dy);
+  if (cheb === 0) return false;
   if (unit === KNIGHT) return (dx === 1 && dy === 2) || (dx === 2 && dy === 1);
-  if (unit === ARCHER) return dx <= 1 && dy <= 1 && dx + dy > 0;
-  if (unit === SHIELD || unit >= PAWN) return dx + dy === 1;
-  if (unit === ROOK) {
-    if ((dx === 0) === (dy === 0) || dx + dy > MAX_SLIDE) return false;
-  } else if (dx !== dy || dx === 0 || dx > MAX_SLIDE) return false;
+  if (unit === ROOK) return (dx === 0 || dy === 0) && cheb <= MAX_SLIDE;
+  if (unit === BISHOP) return dx === dy && cheb <= MAX_SLIDE;
+  if (unit === QUEEN) return (dx === 0 || dy === 0 || dx === dy) && cheb <= QUEEN_SLIDE;
+  return cheb === 1; // Shield and Pawns: one step in any direction
+}
+
+/** The squares a unit can move to or strike. Sliders need a clear path; Knights jump. */
+export function canStrike(s: State, unit: number, from: Pt, to: Pt): boolean {
+  if (!inBoard(to) || !inReach(unit, from, to)) return false;
+  if (unit === KNIGHT) return true;
   const sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y);
-  for (let k = 1; k < Math.max(dx, dy); k++) if (occupant(s, { x: from.x + sx * k, y: from.y + sy * k })) return false;
+  for (let k = 1; k < Math.max(abs(from.x - to.x), abs(from.y - to.y)); k++)
+    if (occupant(s, { x: from.x + sx * k, y: from.y + sy * k })) return false;
   return true;
 }
+
+export const canMove = (s: State, unit: number, from: Pt, to: Pt): boolean => !occupant(s, to) && canStrike(s, unit, from, to);
 
 export const isRooted = (s: State, p: Player, unit: number) => s.turnsUsed[p] < s.units[p][unit].rootedUntil;
 
@@ -166,23 +176,10 @@ export function legalMoves(s: State, p: Player, unit: number): Pt[] {
   return out;
 }
 
-export function inReach(unit: number, a: Pt, e: Pt): boolean {
-  const dx = abs(a.x - e.x), dy = abs(a.y - e.y), cheb = Math.max(dx, dy);
-  if (unit === KNIGHT || unit === SHIELD || unit >= PAWN) return cheb === 1;
-  if (unit === ROOK) return dx + dy === 1;
-  if (unit === BISHOP) return dx === 1 && dy === 1;
-  return (dx === 0 || dy === 0 || dx === dy) && cheb >= 2 && cheb <= 3; // archer
-}
-
-export function targetsFrom(s: State, p: Player, unit: number, from: Pt): number[] {
-  const kind = s.units[p][unit].kind;
-  const e = (1 - p) as Player;
-  const out: number[] = [];
-  for (let i = 0; i < UNITS; i++) {
-    const t = s.units[e][i];
-    if (t.hp > 0 && inReach(kind, from, t)) out.push(i);
-  }
-  return out;
+/** Enemy units this unit can strike from where it stands. */
+export function targets(s: State, p: Player, unit: number): number[] {
+  const u = s.units[p][unit];
+  return s.units[1 - p].map((t, i) => (t.hp > 0 && canStrike(s, u.kind, u, t) ? i : -1)).filter((i) => i >= 0);
 }
 
 export const attackOf = (unit: number, weak: boolean) => {
@@ -216,8 +213,10 @@ export function act(s0: State, p: Player, unit: number, to: Pt, target: number |
   const units: [Unit[], Unit[]] = [s.units[0].map((u) => ({ ...u })), s.units[1].map((u) => ({ ...u }))];
   const u = units[p][unit];
   const from = { x: u.x, y: u.y };
-  u.x = to.x;
-  u.y = to.y;
+  if (target === null) {
+    u.x = to.x;
+    u.y = to.y;
+  }
   let damage = 0, killed = false;
   const kills: [number, number] = [s.kills[0], s.kills[1]];
   let pending: State["pending"] = null;
@@ -228,11 +227,15 @@ export function act(s0: State, p: Player, unit: number, to: Pt, target: number |
     t.hp -= damage;
     if (t.hp === 0) {
       killed = true;
+      if (!isRooted(s, p, unit)) {
+        u.x = t.x; // like chess: the striker takes the square
+        u.y = t.y;
+      }
       kills[p]++;
       pending = { victimP: e, victimU: target, killer: p };
     }
   }
-  return { ...endTurn({ ...s, units }, p), kills, pending, last: { player: p, unit, from, to, target, damage, killed } };
+  return { ...endTurn({ ...s, units }, p), kills, pending, last: { player: p, unit, from, to: { x: u.x, y: u.y }, target, damage, killed } };
 }
 
 export function pass(s0: State, p: Player): State {
@@ -331,27 +334,19 @@ export function botTurn(s: State, p: Player): BotMove {
   for (let unit = 0; unit < UNITS; unit++) {
     const u = s.units[p][unit];
     if (u.hp <= 0) continue;
-    const dests: Pt[] = [{ x: u.x, y: u.y }, ...legalMoves(s, p, unit)];
-    for (const to of dests) {
-      const moved = !same(to, u);
-      const targets = targetsFrom(s, p, unit, to).filter((t) => damageOf(s, p, unit, t) > 0);
-      const options: (number | null)[] = targets.length ? targets : [null];
-      for (const target of options) {
-        if (!moved && target === null) continue;
-        let score = Math.random() * 2;
-        if (target !== null) {
-          const t = s.units[enemy][target];
-          const dmg = damageOf(s, p, unit, target);
-          score += 10 * dmg + (dmg >= t.hp ? 40 : 0);
-        } else {
-          let best = 99;
-          for (const e of s.units[enemy]) if (e.hp > 0) best = Math.min(best, Math.max(abs(e.x - to.x), abs(e.y - to.y)));
-          score -= best * 1.5;
-          if (u.kind === SHIELD) score -= 1; // the Shield trails behind
-          if (u.kind >= PAWN) score -= 0.5;
-        }
-        opts.push({ unit, to, target, score });
-      }
+    const here = { x: u.x, y: u.y };
+    for (const target of targets(s, p, unit)) {
+      const t = s.units[enemy][target];
+      const dmg = damageOf(s, p, unit, target);
+      if (dmg > 0) opts.push({ unit, to: here, target, score: Math.random() * 2 + 10 * dmg + (dmg >= t.hp ? 40 : 0) });
+    }
+    for (const to of legalMoves(s, p, unit)) {
+      let best = 99;
+      for (const e of s.units[enemy]) if (e.hp > 0) best = Math.min(best, Math.max(abs(e.x - to.x), abs(e.y - to.y)));
+      let score = Math.random() * 2 - best * 1.5;
+      if (u.kind === SHIELD) score -= 1; // the Shield trails behind
+      if (u.kind >= PAWN) score -= 0.5;
+      opts.push({ unit, to, target: null, score });
     }
   }
   if (!opts.length) return { kind: "pass" };

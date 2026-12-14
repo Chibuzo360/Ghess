@@ -10,7 +10,7 @@ const NO_TARGET = 255;
 const TURN_LIMIT = 24;
 const PHASE = { Open: 0, Seeding: 1, Playing: 2, Resolving: 3, Finished: 4 };
 // unit ids = unit types
-const KNIGHT = 0, ROOK = 1, BISHOP = 2, ARCHER = 3, SHIELD = 4, PAWN_A = 5, PAWN_B = 6, PAWN_C = 7;
+const KNIGHT = 0, ROOK = 1, BISHOP = 2, QUEEN = 3, SHIELD = 4, PAWN_A = 5, PAWN_B = 6, PAWN_C = 7;
 const MINE = 0, SNARE = 1, VENOM = 2;
 const ALL = [0, 1, 2, 3, 4]; // the main suite runs the full 5-special army; the draft suite below runs the real 2-special game
 // Starting tiles, player 0 (south). Player 1 (north) is mirrored: y -> 7 - y.
@@ -127,11 +127,10 @@ describe("GhessArena", function () {
     await (await arena.connect(who(player)).act(id, unit, toX, toY, target)).wait();
   }
 
-  /** player 0's Knight walks to (4,2), diagonal to player 1's Shield on (3,1). */
+  /** player 0's Knight jumps to (2,3), an L away from player 1's Shield on (3,1). */
   async function knightToShield(id: bigint) {
     await act(id, 0, KNIGHT, 3, 5);
     await act(id, 0, KNIGHT, 2, 3);
-    await act(id, 0, KNIGHT, 4, 2);
   }
 
   /** Creates games until the chosen player's King matches (or does not match) a unit. */
@@ -365,10 +364,12 @@ describe("GhessArena", function () {
       expect((await arena.getStatus(id)).weak[8 + KNIGHT]).to.eq(true);
 
       // a weakened Knight hits for 2 instead of 3
-      await (await arena.connect(p0).act(id, KNIGHT, 3, 5, NO_TARGET)).wait();
+      await (await arena.connect(p0).act(id, KNIGHT, 0, 6, NO_TARGET)).wait();
       await (await arena.connect(p1).pass(id)).wait();
-      await (await arena.connect(p0).act(id, KNIGHT, 2, 3, NO_TARGET)).wait();
-      await (await arena.connect(p1).act(id, KNIGHT, 3, 2, 0)).wait();
+      await (await arena.connect(p0).act(id, KNIGHT, 2, 5, NO_TARGET)).wait();
+      await (await arena.connect(p1).pass(id)).wait();
+      await (await arena.connect(p0).act(id, KNIGHT, 1, 3, NO_TARGET)).wait(); // an L away from (3,2)
+      await (await arena.connect(p1).act(id, KNIGHT, 3, 2, KNIGHT)).wait();
       expect((await units(id)).at(0, KNIGHT).hp).to.eq(2); // 4 - 2
     });
 
@@ -409,8 +410,8 @@ describe("GhessArena", function () {
       const u = () => units(id);
       await act(id, 0, KNIGHT, 3, 5); // L jump over the Shield
       expect((await u()).at(0, KNIGHT)).to.include({ x: 3, y: 5 });
-      await act(id, 0, ARCHER, 3, 7); // one step sideways
-      expect((await u()).at(0, ARCHER)).to.include({ x: 3, y: 7 });
+      await act(id, 0, QUEEN, 3, 7); // one step sideways
+      expect((await u()).at(0, QUEEN)).to.include({ x: 3, y: 7 });
       await act(id, 0, ROOK, 0, 4); // 3 tiles straight up
       expect((await u()).at(0, ROOK)).to.include({ x: 0, y: 4 });
       await act(id, 0, PAWN_B, 5, 5); // pawns must clear the Bishop's diagonal first
@@ -420,18 +421,14 @@ describe("GhessArena", function () {
       expect((await u()).at(0, SHIELD)).to.include({ x: 2, y: 6 });
     });
 
-    it("pawns step one tile straight, and strike all 8 neighbours", async function () {
+    it("pawns step one tile in any direction, never two", async function () {
       const id = await start();
       await act(id, 0, PAWN_A, 1, 5);
-      expect((await units(id)).at(0, PAWN_A)).to.include({ x: 1, y: 5 });
+      await act(id, 0, PAWN_A, 0, 4); // diagonally
+      expect((await units(id)).at(0, PAWN_A)).to.include({ x: 0, y: 4 });
       await ready(id, 0);
-      await expect(arena.connect(p0).act(id, PAWN_A, 0, 4, NO_TARGET)).to.be.revertedWith("illegal move"); // diagonal step
-      await expect(arena.connect(p0).act(id, PAWN_A, 1, 3, NO_TARGET)).to.be.revertedWith("illegal move"); // two tiles
-      for (const u of [PAWN_A, PAWN_B, PAWN_C]) {
-        expect(await arena.inReach(u, 3, 3, 4, 4)).to.eq(true);
-        expect(await arena.inReach(u, 3, 3, 3, 4)).to.eq(true);
-        expect(await arena.inReach(u, 3, 3, 5, 5)).to.eq(false);
-      }
+      await expect(arena.connect(p0).act(id, PAWN_A, 0, 2, NO_TARGET)).to.be.revertedWith("illegal move");
+      await expect(arena.connect(p0).act(id, PAWN_A, 2, 3, NO_TARGET)).to.be.revertedWith("illegal move");
     });
 
     it("rejects illegal shapes, blocked paths, occupied tiles and off-board moves", async function () {
@@ -439,8 +436,9 @@ describe("GhessArena", function () {
       await ready(id, 0);
       const bad = (unit: number, x: number, y: number) => expect(arena.connect(p0).act(id, unit, x, y, NO_TARGET));
       await bad(KNIGHT, 2, 6).to.be.revertedWith("illegal move"); // one step is not an L
-      await bad(ARCHER, 3, 6).to.be.revertedWith("illegal move"); // occupied by the Shield
-      await bad(ARCHER, 4, 5).to.be.revertedWith("illegal move"); // two tiles is too far for an Archer
+      await bad(QUEEN, 3, 6).to.be.revertedWith("illegal move"); // occupied by the Shield
+      await bad(QUEEN, 2, 5).to.be.revertedWith("illegal move"); // the Shield is in the way
+      await bad(QUEEN, 4, 4).to.be.revertedWith("illegal move"); // three tiles is too far for a Queen
     });
 
     it("more illegal moves", async function () {
@@ -450,9 +448,9 @@ describe("GhessArena", function () {
       await bad(ROOK, 1, 6).to.be.revertedWith("illegal move"); // rooks do not go diagonal
       await bad(ROOK, 0, 3).to.be.revertedWith("illegal move"); // 4 tiles is too far
       await bad(BISHOP, 6, 6).to.be.revertedWith("illegal move"); // bishops do not go straight
-      await bad(SHIELD, 4, 5).to.be.revertedWith("illegal move"); // shields do not go diagonal
+      await bad(SHIELD, 3, 4).to.be.revertedWith("illegal move"); // one step only
       await bad(ROOK, 8, 7).to.be.revertedWith("off board");
-      await bad(ROOK, 0, 7).to.be.revertedWith("do something"); // standing still with no attack
+      await bad(ROOK, 0, 7).to.be.revertedWith("do something"); // standing still with no strike
     });
 
     it("only the player whose turn it is can act, and only with his own live units", async function () {
@@ -475,31 +473,79 @@ describe("GhessArena", function () {
   });
 
   // =================================================================
-  describe("attack reach", function () {
-    it("matches each unit's pattern", async function () {
-      const reach = (u: number, ax: number, ay: number, ex: number, ey: number) => arena.inReach(u, ax, ay, ex, ey);
-      for (const u of [KNIGHT, SHIELD]) {
-        expect(await reach(u, 3, 3, 4, 4)).to.eq(true);
-        expect(await reach(u, 3, 3, 3, 4)).to.eq(true);
-        expect(await reach(u, 3, 3, 3, 5)).to.eq(false);
+  describe("strikes, as in chess", function () {
+    it("a unit strikes exactly the squares it can move to", async function () {
+      const reach = (u: number, ex: number, ey: number) => arena.inReach(u, 3, 3, ex, ey);
+      for (const u of [SHIELD, PAWN_A]) {
+        expect(await reach(u, 4, 4)).to.eq(true);
+        expect(await reach(u, 3, 4)).to.eq(true);
+        expect(await reach(u, 3, 5)).to.eq(false);
       }
-      expect(await reach(ROOK, 3, 3, 3, 2)).to.eq(true);
-      expect(await reach(ROOK, 3, 3, 4, 4)).to.eq(false);
-      expect(await reach(BISHOP, 3, 3, 4, 4)).to.eq(true);
-      expect(await reach(BISHOP, 3, 3, 3, 4)).to.eq(false);
-      expect(await reach(ARCHER, 3, 3, 3, 5)).to.eq(true);
-      expect(await reach(ARCHER, 3, 3, 6, 3)).to.eq(true);
-      expect(await reach(ARCHER, 3, 3, 5, 5)).to.eq(true);
-      expect(await reach(ARCHER, 3, 3, 3, 4)).to.eq(false); // too close
-      expect(await reach(ARCHER, 0, 0, 0, 4)).to.eq(false); // too far
-      expect(await reach(ARCHER, 3, 3, 5, 4)).to.eq(false); // not in line
+      expect(await reach(KNIGHT, 4, 5)).to.eq(true);
+      expect(await reach(KNIGHT, 4, 4)).to.eq(false);
+      expect(await reach(ROOK, 3, 0)).to.eq(true);
+      expect(await reach(ROOK, 7, 3)).to.eq(false); // four away
+      expect(await reach(ROOK, 4, 4)).to.eq(false);
+      expect(await reach(BISHOP, 6, 6)).to.eq(true);
+      expect(await reach(BISHOP, 3, 4)).to.eq(false);
+      expect(await reach(QUEEN, 5, 5)).to.eq(true);
+      expect(await reach(QUEEN, 3, 1)).to.eq(true);
+      expect(await reach(QUEEN, 3, 6)).to.eq(false); // three away
+      expect(await reach(QUEEN, 5, 4)).to.eq(false); // not in line
     });
 
-    it("rejects an attack that is out of reach", async function () {
+    it("cannot move and strike in one turn, and cannot strike out of reach", async function () {
       const id = await start();
       await ready(id, 0);
-      await expect(arena.connect(p0).act(id, KNIGHT, 3, 5, SHIELD)).to.be.revertedWith("target out of reach");
-      await expect(arena.connect(p0).act(id, KNIGHT, 3, 5, 9)).to.be.revertedWith("bad target");
+      await expect(arena.connect(p0).act(id, KNIGHT, 3, 5, SHIELD)).to.be.revertedWith("strike from where you stand");
+      await expect(arena.connect(p0).act(id, KNIGHT, 2, 7, SHIELD)).to.be.revertedWith("target out of reach");
+      await expect(arena.connect(p0).act(id, KNIGHT, 2, 7, 9)).to.be.revertedWith("bad target");
+    });
+
+    it("a wounded target keeps its square and so does the striker; a kill takes the square", async function () {
+      const id = await startWithKing(1, SHIELD, false);
+      await knightToShield(id);
+      await act(id, 0, KNIGHT, 2, 3, SHIELD);
+      expect((await units(id)).at(0, KNIGHT)).to.include({ x: 2, y: 3 });
+      await act(id, 0, KNIGHT, 2, 3, SHIELD);
+      await act(id, 0, KNIGHT, 2, 3, SHIELD);
+      expect((await units(id)).at(0, KNIGHT)).to.include({ x: 3, y: 1 });
+    });
+
+    it("a slider cannot strike through another unit, and can once the way is clear", async function () {
+      const id = await start();
+      await act(id, 0, ROOK, 0, 4);
+      await act(id, 1, ROOK, 0, 2); // the enemy Rook, two squares up the same file
+      await act(id, 0, PAWN_A, 1, 5);
+      await act(id, 0, PAWN_A, 1, 4);
+      await act(id, 0, PAWN_A, 0, 3); // right in between
+      await ready(id, 0);
+      await expect(arena.connect(p0).act(id, ROOK, 0, 4, ROOK)).to.be.revertedWith("target out of reach");
+      await act(id, 0, PAWN_A, 1, 3);
+      await act(id, 0, ROOK, 0, 4, ROOK);
+      expect((await units(id)).at(1, ROOK).hp).to.eq(3); // 5 - 2
+    });
+
+    it("a snared unit can still strike, but does not step into the square", async function () {
+      const id = await start([[0, 3], [3, 2], [1, 3]]); // player 0's Snare is on (3,2)
+      await act(id, 0, PAWN_B, 5, 5);
+      await act(id, 0, PAWN_B, 4, 4);
+      await enemyKnightOn32(id);
+      await (await arena.connect(p0).springTrap(id, SNARE, KNIGHT)).wait();
+      await (await resolve(id)).wait();
+      await act(id, 1, KNIGHT, 3, 2, PAWN_B); // 3 damage against 2 HP
+      expect((await units(id)).at(0, PAWN_B).hp).to.eq(0);
+      expect((await units(id)).at(1, KNIGHT)).to.include({ x: 3, y: 2 });
+    });
+
+    it("both Kings become public once the game ends, and not before", async function () {
+      const id = await start();
+      const handles = [await arena.getKingHandle(id, 0), await arena.getKingHandle(id, 1)];
+      const kings = [await king(id, 0), await king(id, 1)];
+      await expect(fhevm.publicDecrypt(handles)).to.be.rejected;
+      await (await arena.connect(p0).concede(id)).wait();
+      const r = await fhevm.publicDecrypt(handles);
+      expect([Number(r.clearValues[handles[0] as `0x${string}`]), Number(r.clearValues[handles[1] as `0x${string}`])]).to.deep.eq(kings);
     });
   });
 
@@ -508,11 +554,11 @@ describe("GhessArena", function () {
     it("damage lands, and a kill of a unit that is NOT the King lets play go on", async function () {
       const id = await startWithKing(1, SHIELD, false);
       await knightToShield(id);
-      await act(id, 0, KNIGHT, 4, 2, SHIELD);
+      await act(id, 0, KNIGHT, 2, 3, SHIELD);
       expect((await units(id)).at(1, SHIELD).hp).to.eq(4); // 7 - 3
-      await act(id, 0, KNIGHT, 4, 2, SHIELD);
+      await act(id, 0, KNIGHT, 2, 3, SHIELD);
       expect((await units(id)).at(1, SHIELD).hp).to.eq(1);
-      await act(id, 0, KNIGHT, 4, 2, SHIELD); // the kill
+      await act(id, 0, KNIGHT, 2, 3, SHIELD); // the kill
 
       expect((await units(id)).at(1, SHIELD).hp).to.eq(0);
       expect((await arena.getInfo(id)).phase).to.eq(PHASE.Resolving);
@@ -529,14 +575,14 @@ describe("GhessArena", function () {
       expect((await arena.queryFilter(arena.filters.KillResolved(id)))[0].args.wasKing).to.eq(false);
 
       await ready(id, 0);
-      await expect(arena.connect(p0).act(id, KNIGHT, 4, 2, SHIELD)).to.be.revertedWith("bad target");
-      await expect(arena.connect(p0).act(id, KNIGHT, 4, 2, NO_TARGET)).to.be.revertedWith("do something");
+      await expect(arena.connect(p0).act(id, KNIGHT, 3, 1, SHIELD)).to.be.revertedWith("bad target");
+      await expect(arena.connect(p0).act(id, KNIGHT, 3, 1, NO_TARGET)).to.be.revertedWith("do something");
     });
 
     it("killing the enemy King ends the game and the killer wins", async function () {
       const id = await startWithKing(1, SHIELD, true);
       await knightToShield(id);
-      for (let i = 0; i < 3; i++) await act(id, 0, KNIGHT, 4, 2, SHIELD);
+      for (let i = 0; i < 3; i++) await act(id, 0, KNIGHT, 2, 3, SHIELD);
       expect((await arena.getInfo(id)).phase).to.eq(PHASE.Resolving);
 
       await (await resolve(id)).wait();
@@ -552,7 +598,7 @@ describe("GhessArena", function () {
     it("the answer reveals only 'King or not', never which unit the King is", async function () {
       const id = await startWithKing(1, SHIELD, false);
       await knightToShield(id);
-      for (let i = 0; i < 3; i++) await act(id, 0, KNIGHT, 4, 2, SHIELD);
+      for (let i = 0; i < 3; i++) await act(id, 0, KNIGHT, 2, 3, SHIELD);
       await (await resolve(id)).wait();
       let failed = false;
       try {
@@ -578,7 +624,7 @@ describe("GhessArena", function () {
 
       const u = await units(id);
       // the storm bites at the start of the turn, so the Knight was still on row 7 when it was hit
-      expect([KNIGHT, ROOK, BISHOP, ARCHER].map((i) => u.at(0, i).hp)).to.deep.eq([3, 4, 3, 2]);
+      expect([KNIGHT, ROOK, BISHOP, QUEEN].map((i) => u.at(0, i).hp)).to.deep.eq([3, 4, 3, 2]);
       expect(u.at(0, SHIELD).hp).to.eq(7); // one step inside the edge: safe until the second surge
       expect(u.at(0, PAWN_A).hp).to.eq(2);
       expect(u.at(0, PAWN_C).hp).to.eq(1); // 2 -> 1 on the edge column
@@ -597,7 +643,7 @@ describe("GhessArena", function () {
       expect((await arena.getInfo(id)).ringLevel).to.eq(2);
       expect(u.at(0, SHIELD).hp).to.eq(6);
       expect(u.at(0, ROOK).hp).to.eq(3); // 5 - 2
-      expect(u.at(0, ARCHER).hp).to.eq(1); // 3 - 2
+      expect(u.at(0, QUEEN).hp).to.eq(1); // 3 - 2
       expect(u.at(0, PAWN_A).hp).to.eq(1); // second layer, hit once
       for (let i = 0; i < 8; i++) {
         expect(u.at(0, i).hp).to.be.greaterThan(0);
@@ -654,7 +700,7 @@ describe("GhessArena", function () {
     it("when the turns run out, the player with more HP left wins", async function () {
       const id = await startWithKing(1, SHIELD, false);
       await knightToShield(id);
-      await act(id, 0, KNIGHT, 4, 2, SHIELD); // player 1 loses 3 HP
+      await act(id, 0, KNIGHT, 2, 3, SHIELD); // player 1 loses 3 HP
       await burnAllTurns(id);
       await expect(arena.connect(stranger).endByLimit(id)).not.to.be.reverted;
       const r = await arena.getResult(id);
@@ -716,18 +762,18 @@ describe("GhessArena", function () {
     it("the army is the 2 picked specials plus 6 Pawns, on the usual tiles", async function () {
       const id = await create([ROOK, SHIELD]);
       const e = await enc(p1, DEFAULT_T1);
-      await (await duel.connect(p1).join(id, [KNIGHT, ARCHER], e.tiles, e.proof)).wait();
+      await (await duel.connect(p1).join(id, [KNIGHT, QUEEN], e.tiles, e.proof)).wait();
       const k = await kindsOf(id);
       // player 0: Rook (slot 1) and Shield (slot 4) are special, everything else is a Pawn (kind 5)
       expect(k.slice(0, 8)).to.deep.equal([5, ROOK, 5, 5, SHIELD, 5, 5, 5]);
       // player 1: Knight (slot 0) and Archer (slot 3)
-      expect(k.slice(8)).to.deep.equal([KNIGHT, 5, 5, ARCHER, 5, 5, 5, 5]);
+      expect(k.slice(8)).to.deep.equal([KNIGHT, 5, 5, QUEEN, 5, 5, 5, 5]);
       const u = await duel.getUnits(id);
       const hp = (i: number) => Number(u.hps[i]);
       expect(hp(ROOK)).to.equal(5); // Rook
       expect(hp(4)).to.equal(7); // Shield
       expect(hp(0)).to.equal(2); // slot 0 would have been the Knight, now a 2 HP Pawn
-      expect(hp(8 + ARCHER)).to.equal(3);
+      expect(hp(8 + QUEEN)).to.equal(3);
       // a converted slot keeps its starting tile (Knight slot: (2,7) for south, (2,0) for north)
       expect([Number(u.xs[0]), Number(u.ys[0])]).to.deep.equal([2, 7]);
       expect([Number(u.xs[8]), Number(u.ys[8])]).to.deep.equal([2, 0]);
@@ -744,11 +790,11 @@ describe("GhessArena", function () {
       await expect(duel.connect(p0).createGame([ROOK, 5], e4.tiles, e4.proof)).to.be.revertedWith("not a special unit");
       const id = await create([KNIGHT, ROOK]);
       const e5 = await enc(p1, DEFAULT_T1);
-      await expect(duel.connect(p1).join(id, [ARCHER, ARCHER], e5.tiles, e5.proof)).to.be.revertedWith("pick each unit once");
+      await expect(duel.connect(p1).join(id, [QUEEN, QUEEN], e5.tiles, e5.proof)).to.be.revertedWith("pick each unit once");
     });
 
     it("a converted slot moves and strikes like a Pawn, a picked one like its kind", async function () {
-      const id = await create([KNIGHT, ARCHER]);
+      const id = await create([KNIGHT, QUEEN]);
       const e = await enc(p1, DEFAULT_T1);
       await (await duel.connect(p1).join(id, [BISHOP, SHIELD], e.tiles, e.proof)).wait();
       const res = await fhevm.publicDecrypt([await duel.getFirstMoverHandle(id)]);
@@ -778,7 +824,7 @@ describe("GhessArena", function () {
       for (let n = 0; n < 24 && seen.size < 8; n++) {
         const id = await create([KNIGHT, ROOK]);
         const e = await enc(p1, DEFAULT_T1);
-        await (await duel.connect(p1).join(id, [BISHOP, ARCHER], e.tiles, e.proof)).wait();
+        await (await duel.connect(p1).join(id, [BISHOP, QUEEN], e.tiles, e.proof)).wait();
         const h = await duel.getKingHandle(id, 0);
         seen.add(Number(await fhevm.userDecryptEuint(FhevmType.euint8, h, duelAddr, p0)));
       }

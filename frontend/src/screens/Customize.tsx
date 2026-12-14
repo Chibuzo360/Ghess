@@ -1,6 +1,6 @@
 import { BOARD_THEMES, PIECE_SETS, boardVars, useSettings } from "../settings";
 import { kingSrc, pieceSrc, queenSrc } from "../pieces";
-import { ARCHER, BISHOP, KNIGHT, ROOK, SHIELD, PAWN, occupant, newState } from "../rules";
+import { QUEEN, BISHOP, KNIGHT, ROOK, SHIELD, PAWN, occupant, newState } from "../rules";
 import { Token } from "../Sprites";
 import { MiniBoard } from "./MiniBoard";
 
@@ -25,7 +25,7 @@ export function Customize({ back }: { back: () => void }) {
               return { kids: o ? <div className="unit"><Token type={o.unit} side={o.player === 0 ? "mine" : "foe"} /></div> : null };
             }}
           />
-          <p className="small">Art by {cur.credit}. Your Archer and Shield can be swapped for your own drawings (see src/assets/custom).</p>
+          <p className="small">Art by {cur.credit}. Your Shield can be swapped for your own drawing (see src/assets/custom).</p>
         </div>
 
         <div className="pickers">

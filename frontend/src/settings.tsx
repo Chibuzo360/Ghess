@@ -71,6 +71,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
   }, [settings]);
+  // the Minerva set brings its own lettering: Aktura for titles, Satoshi stays for reading
+  useEffect(() => {
+    document.documentElement.dataset.font = settings.pieces === "minerva" ? "aktura" : "";
+  }, [settings.pieces]);
   useEffect(() => {
     const vars = boardVars(settings.board);
     for (const k of Object.keys(vars)) document.documentElement.style.setProperty(k, vars[k]);

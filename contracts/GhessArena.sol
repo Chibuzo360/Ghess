@@ -4,10 +4,11 @@ pragma solidity ^0.8.24;
 import {FHE, ebool, euint8, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
-/// @title GhessArena v2.3: public armies, a secret King, and hidden traps
+/// @title GhessArena v2.4: public armies, a secret King, and hidden traps
 /// @notice Each player commands 8 visible units on an 8x8 board. Before the game each player picks 2 special units
-///         (of Knight, Rook, Bishop, Archer, Shield); every other unit is a Pawn. Positions, HP, moves and attacks are public, so the
-///         fight is tactics. Two things are secret and both live under Zama FHE:
+///         (of Knight, Rook, Bishop, Queen, Shield); every other unit is a Pawn. Positions, HP, moves and attacks are public, so the
+///         fight is tactics. As in chess, a unit strikes only where it can move, and takes the square when the strike
+///         finishes its target. Two things are secret and both live under Zama FHE:
 ///           1. WHICH of your 8 units is your King (drawn at random onchain, only you can decrypt it).
 ///           2. WHERE your 3 traps are (Mine, Snare, Venom). You choose them, encrypted, when you create or join.
 ///         Killing the enemy King wins. Each player's units can make only KILL_LIMIT kills: after that their attacks
@@ -22,22 +23,23 @@ contract GhessArena is ZamaEthereumConfig {
     // ---------------------------------------------------------------- constants
     uint8 public constant BOARD_MAX = 7; // tiles 0..7
     uint8 public constant UNITS = 8; // per player
-    uint8 public constant SPECIAL_KINDS = 5; // Knight, Rook, Bishop, Archer, Shield
+    uint8 public constant SPECIAL_KINDS = 5; // Knight, Rook, Bishop, Queen, Shield
     uint8 public constant TRAPS = 3; // per player
     uint8 public constant TURN_LIMIT = 24; // turns per player
     uint8 public constant RING_START = 20; // the storm first surges after 20 total turns (10 each)
     uint8 public constant RING_STEP = 14; // then again 14 total turns later
     uint8 public constant MAX_RING = 2; // two surges: the outer edge, then the second layer
     uint8 public constant NO_TARGET = 255;
-    uint8 public constant MAX_SLIDE = 3;
+    uint8 public constant MAX_SLIDE = 3; // Rook and Bishop
+    uint8 public constant QUEEN_SLIDE = 2;
     uint8 public constant KILL_LIMIT = 4; // kills each player's attacks may make
 
-    // unit kinds: 0 Knight, 1 Rook, 2 Bishop, 3 Archer, 4 Shield, 5 Pawn. A unit's slot id (0..7) is where it starts:
+    // unit kinds: 0 Knight, 1 Rook, 2 Bishop, 3 Queen, 4 Shield, 5 Pawn. A unit's slot id (0..7) is where it starts:
     // slots 0..4 start where the Knight..Shield stand and are that kind if picked (a Pawn otherwise); 5..7 are Pawns.
     uint8 public constant KNIGHT = 0;
     uint8 public constant ROOK = 1;
     uint8 public constant BISHOP = 2;
-    uint8 public constant ARCHER = 3;
+    uint8 public constant QUEEN = 3;
     uint8 public constant SHIELD = 4;
     uint8 public constant PAWN = 5; // ids 5, 6, 7
 
@@ -151,7 +153,7 @@ contract GhessArena is ZamaEthereumConfig {
     }
 
     /// @dev Fixed, mirrored formations. Player 0 is south (y = 7, 6), player 1 is north (y = 0, 1).
-    ///      Slot:     0 Knight, 1 Rook, 2 Bishop, 3 Archer, 4 Shield, 5-7 Pawns
+    ///      Slot:     0 Knight, 1 Rook, 2 Bishop, 3 Queen, 4 Shield, 5-7 Pawns
     ///      Each picked kind keeps its own starting tile; every other slot starts there as a Pawn.
     ///      The picks are public (a choice, not a secret). The joiner sees the creator's picks before choosing.
     function _formation(Game storage g, uint8 p, uint8[] calldata picks) internal {
@@ -238,11 +240,12 @@ contract GhessArena is ZamaEthereumConfig {
     }
 
     // ---------------------------------------------------------------- a turn
-    /// @notice Pick one unit, optionally move it, then optionally attack. You must do at least one of the two.
+    /// @notice Pick one unit and either move it or strike with it. A strike reaches any enemy the unit could move to.
+    ///         If it finishes the target, the unit takes that square (unless snared); otherwise it stays put.
     /// @param unit    your unit id 0..7
-    /// @param toX     destination column; pass the unit's current tile to stay put
+    /// @param toX     destination column; when striking, pass the unit's current tile
     /// @param toY     destination row
-    /// @param target  enemy unit id 0..7 to attack from the final tile, or NO_TARGET (255)
+    /// @param target  enemy unit id 0..7 to strike, or NO_TARGET (255) to move
     function act(uint256 gameId, uint8 unit, uint8 toX, uint8 toY, uint8 target) external {
         Game storage g = _games[gameId];
         uint8 me = _startTurn(gameId, g);
@@ -251,20 +254,22 @@ contract GhessArena is ZamaEthereumConfig {
 
         Unit storage u = g.units[me][unit];
         bool moved = !(toX == u.x && toY == u.y);
-        if (moved) {
-            require(g.turnsUsed[me] >= u.rootedUntil, "unit is snared");
-            require(_canMove(g, u.kind, u.x, u.y, toX, toY), "illegal move");
-            u.x = toX;
-            u.y = toY;
-        }
+        bool snared = g.turnsUsed[me] < u.rootedUntil;
 
         uint8 damage = 0;
         bool killed = false;
-        if (target != NO_TARGET) {
+        if (target == NO_TARGET) {
+            require(moved, "do something");
+            require(!snared, "unit is snared");
+            require(_canMove(g, u.kind, u.x, u.y, toX, toY), "illegal move");
+            u.x = toX;
+            u.y = toY;
+        } else {
+            require(!moved, "strike from where you stand");
             uint8 enemy = 1 - me;
             require(target < UNITS && g.units[enemy][target].hp > 0, "bad target");
             Unit storage t = g.units[enemy][target];
-            require(_inReach(u.kind, u.x, u.y, t.x, t.y), "target out of reach");
+            require(_pattern(g, u.kind, u.x, u.y, t.x, t.y), "target out of reach");
             damage = _attack(u.kind, u.weak);
             if (g.kills[me] >= KILL_LIMIT && damage >= t.hp) {
                 // out of kills: wound, never finish. On a unit already at 1 HP this does nothing, but the turn still
@@ -273,11 +278,13 @@ contract GhessArena is ZamaEthereumConfig {
             }
             killed = _hit(t, damage);
             if (killed) {
+                if (!snared) {
+                    u.x = t.x;
+                    u.y = t.y;
+                }
                 g.kills[me]++;
                 _startKingCheck(g, enemy, target, me);
             }
-        } else {
-            require(moved, "do something");
         }
 
         _endTurn(g, me);
@@ -494,6 +501,9 @@ contract GhessArena is ZamaEthereumConfig {
         g.phase = Phase.Finished;
         g.winner = winner;
         g.reason = reason;
+        // the game is over, so both Kings become public: anyone can decrypt them and check the result was honest
+        FHE.makePubliclyDecryptable(g.king[0]);
+        FHE.makePubliclyDecryptable(g.king[1]);
         emit Finished(gameId, winner, reason);
     }
 
@@ -607,7 +617,7 @@ contract GhessArena is ZamaEthereumConfig {
         if (unit == KNIGHT) return 4;
         if (unit == ROOK) return 5;
         if (unit == BISHOP) return 4;
-        if (unit == ARCHER) return 3;
+        if (unit == QUEEN) return 3;
         if (unit == SHIELD) return 7;
         return 2; // PAWN
     }
@@ -631,24 +641,19 @@ contract GhessArena is ZamaEthereumConfig {
         return false;
     }
 
-    /// @dev Movement. The destination must be empty. Sliders need every tile on the way to be empty too.
+    /// @dev Movement: the destination must be empty and on the unit's pattern.
     function _canMove(Game storage g, uint8 unit, uint8 fx, uint8 fy, uint8 gx, uint8 gy) internal view returns (bool) {
-        if (_occupied(g, gx, gy)) return false;
-        uint8 dx = _abs(fx, gx);
-        uint8 dy = _abs(fy, gy);
-        if (unit == KNIGHT) return (dx == 1 && dy == 2) || (dx == 2 && dy == 1); // jumps
-        if (unit == ARCHER) return dx <= 1 && dy <= 1; // one step, any direction
-        if (unit == SHIELD || unit >= PAWN) return dx + dy == 1; // one step, straight
-        if (unit == ROOK) {
-            if (!((dx == 0) != (dy == 0))) return false;
-            if (dx + dy > MAX_SLIDE) return false;
-        } else {
-            // BISHOP
-            if (dx != dy || dx == 0 || dx > MAX_SLIDE) return false;
-        }
-        // sliders: every tile strictly between must be empty
+        return !_occupied(g, gx, gy) && _pattern(g, unit, fx, fy, gx, gy);
+    }
+
+    /// @dev The squares a unit can move to or strike. Sliders need every tile on the way to be empty; Knights jump.
+    function _pattern(Game storage g, uint8 unit, uint8 fx, uint8 fy, uint8 gx, uint8 gy) internal view returns (bool) {
+        if (!_inReach(unit, fx, fy, gx, gy)) return false;
+        if (unit == KNIGHT) return true;
         int8 sx = gx > fx ? int8(1) : (gx < fx ? int8(-1) : int8(0));
         int8 sy = gy > fy ? int8(1) : (gy < fy ? int8(-1) : int8(0));
+        uint8 dx = _abs(fx, gx);
+        uint8 dy = _abs(fy, gy);
         uint8 steps = dx > dy ? dx : dy;
         for (uint8 k = 1; k < steps; k++) {
             if (_occupied(g, uint8(int8(fx) + sx * int8(k)), uint8(int8(fy) + sy * int8(k)))) return false;
@@ -656,20 +661,20 @@ contract GhessArena is ZamaEthereumConfig {
         return true;
     }
 
-    /// @dev Attack reach from the unit's final tile.
+    /// @dev The shape of each unit's pattern, ignoring anything in the way.
     function _inReach(uint8 unit, uint8 ax, uint8 ay, uint8 ex, uint8 ey) internal pure returns (bool) {
         uint8 dx = _abs(ax, ex);
         uint8 dy = _abs(ay, ey);
         uint8 cheb = dx > dy ? dx : dy;
-        if (unit == KNIGHT || unit == SHIELD || unit >= PAWN) return cheb == 1; // any of the 8 neighbours
-        if (unit == ROOK) return dx + dy == 1; // straight neighbour
-        if (unit == BISHOP) return dx == 1 && dy == 1; // diagonal neighbour
-        // ARCHER: 2 or 3 tiles away along a row, column or diagonal
-        bool aligned = dx == 0 || dy == 0 || dx == dy;
-        return aligned && cheb >= 2 && cheb <= 3;
+        if (cheb == 0) return false;
+        if (unit == KNIGHT) return (dx == 1 && dy == 2) || (dx == 2 && dy == 1);
+        if (unit == ROOK) return (dx == 0 || dy == 0) && cheb <= MAX_SLIDE;
+        if (unit == BISHOP) return dx == dy && cheb <= MAX_SLIDE;
+        if (unit == QUEEN) return (dx == 0 || dy == 0 || dx == dy) && cheb <= QUEEN_SLIDE;
+        return cheb == 1; // Shield and Pawns: one step in any direction
     }
 
-    /// @notice The attack-reach rule as a pure view, so the UI and the tests can ask it directly.
+    /// @notice The pattern shape as a pure view, so the UI and the tests can ask it directly.
     function inReach(uint8 unit, uint8 ax, uint8 ay, uint8 ex, uint8 ey) external pure returns (bool) {
         return _inReach(unit, ax, ay, ex, ey);
     }
